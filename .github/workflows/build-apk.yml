@@ -28,11 +28,14 @@ jobs:
         run: gradle -p android testDebugUnitTest --no-daemon
 
       - name: Decode release keystore (optional)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         shell: bash
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > android/release.keystore
-          echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/release.keystore" >> $GITHUB_ENV
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release.keystore
+            echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/release.keystore" >> "$GITHUB_ENV"
+          fi
 
       - name: Build Debug & Release APKs
         env:
