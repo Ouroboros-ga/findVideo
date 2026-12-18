@@ -1,5 +1,6 @@
 package com.findvideo.app.data.download
 
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -57,7 +58,7 @@ object DashMuxer {
             val audioMax = runCatching { audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
             val bufSize = maxOf(videoMax, audioMax, 2 * 1024 * 1024)
             val buffer = ByteBuffer.allocateDirect(bufSize)
-            val info = MediaMuxer.BufferInfo()
+            val info = MediaCodec.BufferInfo()
 
             pumpTrack(videoExtractor, localMuxer, outVideoTrack, buffer, info)
             pumpTrack(audioExtractor, localMuxer, outAudioTrack, buffer, info)
@@ -75,7 +76,7 @@ object DashMuxer {
         muxer: MediaMuxer,
         outTrackIndex: Int,
         buffer: ByteBuffer,
-        info: MediaMuxer.BufferInfo
+        info: MediaCodec.BufferInfo
     ) {
         while (true) {
             buffer.clear()
