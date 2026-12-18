@@ -1,12 +1,12 @@
 .venv/
 .env
-data/
+/data/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 *.egg-info/
-dist/
-build/
+/dist/
+/build/
 
 # Android / Gradle
 android/.gradle/

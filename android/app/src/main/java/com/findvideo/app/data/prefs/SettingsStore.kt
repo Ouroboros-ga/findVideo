@@ -1,0 +1,100 @@
+package com.findvideo.app.data.prefs
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class ServerConfigState(
+    val activeBaseUrl: String = "http://192.168.1.100:8000",
+    val lanBaseUrl: String = "http://192.168.1.100:8000",
+    val publicBaseUrl: String = "",
+    val onboardingCompleted: Boolean = false,
+    val backendSkipped: Boolean = false,
+    val sessionCookie: String = ""
+)
+
+class SettingsStore(context: Context) {
+
+    private val prefs: SharedPreferences = createPrefs(context)
+
+    private val _state = MutableStateFlow(loadState())
+    val state: StateFlow<ServerConfigState> = _state.asStateFlow()
+
+    private fun createPrefs(context: Context): SharedPreferences {
+        return try {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                context,
+                "findvideo_secure_prefs",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (_: Exception) {
+            context.getSharedPreferences("findvideo_fallback_prefs", Context.MODE_PRIVATE)
+        }
+    }
+
+    private fun loadState(): ServerConfigState {
+        return ServerConfigState(
+            activeBaseUrl = prefs.getString(KEY_ACTIVE_URL, "http://192.168.1.100:8000") ?: "http://192.168.1.100:8000",
+            lanBaseUrl = prefs.getString(KEY_LAN_URL, "http://192.168.1.100:8000") ?: "http://192.168.1.100:8000",
+            publicBaseUrl = prefs.getString(KEY_PUBLIC_URL, "") ?: "",
+            onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
+            backendSkipped = prefs.getBoolean(KEY_BACKEND_SKIPPED, false),
+            sessionCookie = prefs.getString(KEY_SESSION_COOKIE, "") ?: ""
+        )
+    }
+
+    fun normalizeUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
+    }
+
+    fun updateServerUrls(activeUrl: String, lanUrl: String? = null, publicUrl: String? = null) {
+        val normalizedActive = normalizeUrl(activeUrl)
+        val editor = prefs.edit().putString(KEY_ACTIVE_URL, normalizedActive)
+        if (lanUrl != null) editor.putString(KEY_LAN_URL, normalizeUrl(lanUrl))
+        if (publicUrl != null) editor.putString(KEY_PUBLIC_URL, normalizeUrl(publicUrl))
+        editor.apply()
+        _state.value = loadState()
+    }
+
+    fun saveSessionCookie(cookieHeader: String) {
+        prefs.edit().putString(KEY_SESSION_COOKIE, cookieHeader).apply()
+        _state.value = loadState()
+    }
+
+    fun markOnboardingDone(skippedBackend: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_ONBOARDING_DONE, true)
+            .putBoolean(KEY_BACKEND_SKIPPED, skippedBackend)
+            .apply()
+        _state.value = loadState()
+    }
+
+    fun clearSession() {
+        prefs.edit().remove(KEY_SESSION_COOKIE).apply()
+        _state.value = loadState()
+    }
+
+    companion object {
+        private const val KEY_ACTIVE_URL = "active_base_url"
+        private const val KEY_LAN_URL = "lan_base_url"
+        private const val KEY_PUBLIC_URL = "public_base_url"
+        private const val KEY_ONBOARDING_DONE = "onboarding_done"
+        private const val KEY_BACKEND_SKIPPED = "backend_skipped"
+        private const val KEY_SESSION_COOKIE = "fv_session_cookie"
+    }
+}
