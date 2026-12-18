@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>拾光 · FindVideo — 多平台媒体解析工作台</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <!-- 首次访问密码门禁 -->
+  <main id="authGate" class="auth-gate" hidden>
+    <section class="auth-card" aria-labelledby="authTitle">
+      <div class="brand-row">
+        <span class="brand-badge" aria-hidden="true">FV</span>
+        <div>
+          <h1 id="authTitle">拾光 · FindVideo</h1>
+          <p class="muted">个人无广告多平台媒体解析与下载工作台</p>
+        </div>
+      </div>
+
+      <form id="loginForm" class="auth-form" autocomplete="on">
+        <div class="field-group">
+          <label for="passwordInput">访问密码</label>
+          <div class="password-wrap">
+            <input
+              type="password"
+              id="passwordInput"
+              name="password"
+              autocomplete="current-password"
+              enterkeyhint="done"
+              placeholder="请输入访问密码（默认 findvideo2026）"
+              required
+            >
+            <button
+              type="button"
+              id="togglePasswordBtn"
+              class="icon-btn"
+              aria-label="显示密码"
+              aria-pressed="false"
+            >显示</button>
+          </div>
+        </div>
+        <p id="authError" class="error-text" role="alert" hidden></p>
+        <button type="submit" id="loginSubmitBtn" class="primary-btn full-width">
+          验证并进入
+        </button>
+      </form>
+      <p class="hint-text">支持浏览器密码自动填充与粘贴；验证通过后将保持登录状态 30 天。</p>
+    </section>
+  </main>
+
+  <!-- 主工作台 -->
+  <div id="workbench" class="workbench" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-row compact">
+          <span class="brand-badge" aria-hidden="true">FV</span>
+          <div>
+            <strong class="brand-name">拾光 · FindVideo</strong>
+            <span class="platform-pills" aria-label="支持平台">X · YouTube · B站 · 抖音 · 小红书</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" id="openSettingsBtn" class="ghost-btn">代理 / Cookie 设置</button>
+          <button type="button" id="logoutBtn" class="ghost-btn danger-text">退出登录</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="container">
+      <!-- 剪贴板自动识别高亮横幅 -->
+      <section id="clipboardBanner" class="clipboard-banner" hidden aria-live="polite">
+        <div class="clipboard-banner-info">
+          <span class="pill-accent" id="clipboardPlatformTag">已识别链接</span>
+          <span id="clipboardPreviewText" class="clipboard-url-text"></span>
+        </div>
+        <div class="clipboard-banner-actions">
+          <button type="button" id="parseClipboardBannerBtn" class="primary-btn small">一键解析</button>
+          <button type="button" id="dismissClipboardBtn" class="ghost-btn small">忽略</button>
+        </div>
+      </section>
+
+      <!-- 链接输入与解析台 -->
+      <section class="card parser-card" aria-label="链接解析输入区">
+        <div class="parser-header">
+          <div>
+            <h2>链接解析</h2>
+            <p class="muted">直接粘贴包含分享文案的文本，或按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 自动触发解析。</p>
+          </div>
+          <button type="button" id="pasteAndParseBtn" class="accent-btn">
+            粘贴并解析
+          </button>
+        </div>
+
+        <form id="parseForm" class="parse-form">
+          <label for="urlInput" class="sr-only">分享链接或文案</label>
+          <textarea
+            id="urlInput"
+            rows="3"
+            placeholder="在此粘贴 X / YouTube / B站 / 抖音 / 小红书 链接或完整分享口令..."
+            required
+          ></textarea>
+          <div class="parse-actions">
+            <div class="quick-tips muted">
+              抖音/小红书图文视频会自动拆解为多张高清原图与独立 BGM 音频
+            </div>
+            <div class="btn-row">
+              <button type="button" id="clearInputBtn" class="ghost-btn">清空</button>
+              <button type="submit" id="parseSubmitBtn" class="primary-btn">开始解析</button>
+            </div>
+          </div>
+        </form>
+
+        <div id="parseStatus" class="status-bar" role="status" hidden></div>
+      </section>
+
+      <!-- 解析结果展示区 -->
+      <section id="resultSection" class="card result-card" hidden aria-live="polite">
+        <div class="result-head">
+          <div class="result-meta">
+            <div class="badges-row">
+              <span id="resPlatformBadge" class="pill-primary"></span>
+              <span id="resKindBadge" class="pill-accent"></span>
+            </div>
+            <h2 id="resTitle" class="res-title"></h2>
+            <p id="resAuthor" class="muted"></p>
+            <p id="resNotice" class="notice-box" hidden></p>
+          </div>
+          <a id="resSourceLink" class="ghost-btn small" target="_blank" rel="noopener noreferrer">查看原帖</a>
+        </div>
+
+        <!-- 独立音频 / BGM 区域 -->
+        <div id="audioBlock" class="media-block" hidden>
+          <div class="block-header">
+            <h3>独立音频 / BGM</h3>
+            <span class="muted">支持在线试听与原文件直下</span>
+          </div>
+          <div id="audioList" class="audio-list"></div>
+        </div>
+
+        <!-- 视频区域 -->
+        <div id="videoBlock" class="media-block" hidden>
+          <div class="block-header">
+            <h3>视频文件</h3>
+            <span class="muted">支持在线播放与指定清晰度下载</span>
+          </div>
+          <div id="videoList" class="video-list"></div>
+        </div>
+
+        <!-- 图集 / 实况原图区域 -->
+        <div id="imageBlock" class="media-block" hidden>
+          <div class="block-header">
+            <h3>高清原图 / 实况画廊 <span id="imageCountHint" class="muted"></span></h3>
+            <div class="btn-row">
+              <button type="button" id="selectAllImagesBtn" class="ghost-btn small">全选</button>
+              <button type="button" id="deselectAllImagesBtn" class="ghost-btn small">取消全选</button>
+            </div>
+          </div>
+          <div id="imageGrid" class="image-grid"></div>
+        </div>
+      </section>
+
+      <!-- 本地历史记录 -->
+      <section class="card history-card" aria-label="本地解析历史">
+        <div class="block-header">
+          <h3>最近解析历史</h3>
+          <button type="button" id="clearHistoryBtn" class="ghost-btn small">清空历史</button>
+        </div>
+        <div id="historyList" class="history-list">
+          <p class="muted">暂无解析记录。</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- 底部批量下载浮动操作条 -->
+    <div id="batchBar" class="batch-bar" hidden>
+      <div class="batch-bar-inner">
+        <span id="batchCountText">已选 0 项媒体</span>
+        <div class="btn-row">
+          <button type="button" id="batchClearBtn" class="ghost-btn small">清除选择</button>
+          <button type="button" id="batchZipBtn" class="primary-btn small">打包下载选中 (ZIP)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 大图灯箱弹窗 -->
+  <dialog id="lightboxDialog" class="modal-dialog lightbox-dialog" closedby="any" aria-labelledby="lightboxTitle">
+    <div class="lightbox-shell">
+      <div class="lightbox-header">
+        <h2 id="lightboxTitle" class="lightbox-title">大图预览</h2>
+        <div class="btn-row">
+          <a id="lightboxDownloadLink" class="primary-btn small" download>下载原图</a>
+          <button type="button" id="closeLightboxBtn" class="ghost-btn small">关闭</button>
+        </div>
+      </div>
+      <div class="lightbox-stage">
+        <button type="button" id="lightboxPrevBtn" class="nav-arrow" aria-label="上一张">‹</button>
+        <img id="lightboxImg" src="" alt="原图预览">
+        <button type="button" id="lightboxNextBtn" class="nav-arrow" aria-label="下一张">›</button>
+      </div>
+      <div id="lightboxCaption" class="lightbox-caption muted"></div>
+    </div>
+  </dialog>
+
+  <!-- 代理与 Cookie 热配置弹窗 -->
+  <dialog id="settingsDialog" class="modal-dialog settings-dialog" closedby="any" aria-labelledby="settingsTitle">
+    <form id="settingsForm" class="settings-shell">
+      <div class="settings-header">
+        <h2 id="settingsTitle">代理与平台 Cookie 设置</h2>
+        <button type="button" id="closeSettingsBtn" class="ghost-btn small">关闭</button>
+      </div>
+      <p class="muted">修改后立即写入服务器运行配置（<code>data/settings.json</code>）并实时生效。</p>
+
+      <div class="settings-fields">
+        <div class="field-group">
+          <label for="proxyUrlInput">HTTP / SOCKS5 代理地址（PROXY_URL）</label>
+          <input type="url" id="proxyUrlInput" placeholder="例如 http://127.0.0.1:20808 或 socks5://127.0.0.1:1080">
+        </div>
+
+        <div class="field-group">
+          <label for="xCookieInput">
+            X (Twitter) Cookie <span id="xCookieBadge" class="status-dot"></span>
+          </label>
+          <input type="text" id="xCookieInput" placeholder="留空保持不变；输入新值覆盖，勾选下方可清空">
+        </div>
+
+        <div class="field-group">
+          <label for="biliCookieInput">
+            哔哩哔哩 Cookie <span id="biliCookieBadge" class="status-dot"></span>
+          </label>
+          <input type="text" id="biliCookieInput" placeholder="如 SESSDATA=...（高画质/风控时使用）">
+        </div>
+
+        <div class="field-group">
+          <label for="douyinCookieInput">
+            抖音 Cookie <span id="douyinCookieBadge" class="status-dot"></span>
+          </label>
+          <input type="text" id="douyinCookieInput" placeholder="留空保持不变">
+        </div>
+
+        <div class="field-group">
+          <label for="xhsCookieInput">
+            小红书 Cookie <span id="xhsCookieBadge" class="status-dot"></span>
+          </label>
+          <input type="text" id="xhsCookieInput" placeholder="留空保持不变">
+        </div>
+
+        <div class="field-row">
+          <div class="field-group">
+            <label for="douyinApiUrlInput">可选外部抖音 API 地址</label>
+            <input type="url" id="douyinApiUrlInput" placeholder="http://127.0.0.1:8080">
+          </div>
+          <div class="field-group">
+            <label for="xhsApiUrlInput">可选外部 XHS-Downloader 地址</label>
+            <input type="url" id="xhsApiUrlInput" placeholder="http://127.0.0.1:5556">
+          </div>
+        </div>
+      </div>
+
+      <div id="settingsStatus" class="status-bar" hidden></div>
+
+      <div class="settings-footer">
+        <button type="button" id="cancelSettingsBtn" class="ghost-btn">取消</button>
+        <button type="submit" class="primary-btn">保存设置</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
