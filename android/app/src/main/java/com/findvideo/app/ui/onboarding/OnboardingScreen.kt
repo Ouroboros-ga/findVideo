@@ -85,7 +85,7 @@ fun OnboardingScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "个人无广告双模媒体采集客户端：内置 X 浏览器支持本机直采，其他平台（YouTube / B站 / 抖音 / 小红书）连接自建后端即可一键拆解原图与 BGM。",
+                text = "个人无广告双模媒体采集客户端：内置多标签浏览器支持 X 与 B站（PC端）本机直采，其他平台（YouTube / 抖音 / 小红书）连接后端即可一键提取原图与音视频。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = FindMuted
             )
@@ -152,8 +152,8 @@ fun OnboardingScreen(
                     OutlinedTextField(
                         value = serverUrl,
                         onValueChange = { serverUrl = it },
-                        label = { Text("后端地址（局域网 HTTP 或公网 HTTPS）") },
-                        placeholder = { Text("http://192.168.1.100:8000") },
+                        label = { Text("后端地址（公网 HTTPS 或局域网 HTTP）") },
+                        placeholder = { Text("https://ai.zsitai.xyz") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -161,14 +161,16 @@ fun OnboardingScreen(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("访问密码") },
-                        placeholder = { Text("默认 findvideo2026") },
+                        label = { Text("访问密码（留空使用预置密钥）") },
+                        placeholder = { Text("已预置默认访问密码，可直接连接") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         trailingIcon = {
-                            TextButton(onClick = { showPassword = !showPassword }) {
-                                Text(if (showPassword) "隐藏" else "显示")
+                            if (password.isNotEmpty()) {
+                                TextButton(onClick = { showPassword = !showPassword }) {
+                                    Text(if (showPassword) "隐藏" else "显示")
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -184,12 +186,13 @@ fun OnboardingScreen(
                                 loading = true
                                 errorMsg = null
                                 val clean = settingsStore.normalizeUrl(serverUrl)
+                                val effectivePassword = password.ifBlank { settingsStore.defaultAccessPassword() }
                                 settingsStore.updateServerUrls(
                                     activeUrl = clean,
                                     lanUrl = if (clean.startsWith("http://")) clean else null,
                                     publicUrl = if (clean.startsWith("https://")) clean else null
                                 )
-                                val result = apiClient.login(clean, password)
+                                val result = apiClient.login(clean, effectivePassword)
                                 loading = false
                                 result.onSuccess {
                                     storageManager.ensureNomediaAndPlatformDirs()
@@ -199,7 +202,7 @@ fun OnboardingScreen(
                                 }
                             }
                         },
-                        enabled = !loading && serverUrl.isNotBlank() && password.isNotBlank(),
+                        enabled = !loading && serverUrl.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -222,7 +225,7 @@ fun OnboardingScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("先跳过后端，仅使用 X 浏览器")
+                        Text("先跳过后端，仅使用内置浏览器")
                     }
                 }
             }

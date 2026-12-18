@@ -47,13 +47,13 @@ jobs:
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: FindVideo-debug.apk
+          name: FindVideo-v1.2.0-debug.apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: FindVideo-release.apk
+          name: FindVideo-v1.2.0-release.apk
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

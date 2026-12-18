@@ -2,6 +2,7 @@ package com.findvideo.app.ui.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -16,21 +17,39 @@ import androidx.webkit.WebViewFeature
 import com.findvideo.app.data.model.PlatformDetector
 import com.findvideo.app.data.model.XTweetBundle
 import kotlinx.serialization.json.Json
+import java.net.URLEncoder
 import java.util.UUID
+
+class ObservableWebView(
+    context: Context,
+    private val onScrollDelta: (scrollY: Int, oldScrollY: Int) -> Unit
+) : WebView(context) {
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        onScrollDelta(t, oldt)
+    }
+}
 
 data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
-    val title: String = "主页 / X",
-    val url: String = URL_X_HOME,
+    val title: String = "主页",
+    val url: String = URL_HOME,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false
 ) {
+    val isHomePage: Boolean
+        get() = url == URL_HOME
+
+    val isX: Boolean
+        get() = !isHomePage && PlatformDetector.isXDomain(url)
+
     val isBilibili: Boolean
-        get() = PlatformDetector.isBilibiliDomain(url)
+        get() = !isHomePage && PlatformDetector.isBilibiliDomain(url)
 
     companion object {
+        const val URL_HOME = "about:home"
         const val URL_X_HOME = "https://x.com/home"
-        const val URL_BILI_HOME = "https://m.bilibili.com/"
+        const val URL_BILI_HOME = "https://www.bilibili.com/"
     }
 }
 
@@ -50,11 +69,13 @@ class BrowserTabManager(
     val tabs = mutableStateListOf<BrowserTab>()
     val activeTabId = mutableStateOf("")
     val externalUrlBanner = mutableStateOf<String?>(null)
+    val showAddressBar = mutableStateOf(true)
 
     private val webViews = mutableMapOf<String, WebView>()
+    private val mobileUserAgents = mutableMapOf<String, String>()
 
     init {
-        createNewTab(BrowserTab.URL_X_HOME)
+        createNewTab(BrowserTab.URL_HOME)
     }
 
     fun activeTab(): BrowserTab? = tabs.firstOrNull { it.id == activeTabId.value }
@@ -64,50 +85,82 @@ class BrowserTabManager(
     fun getOrCreateWebView(tabId: String): WebView {
         return webViews.getOrPut(tabId) {
             val tab = tabs.firstOrNull { it.id == tabId }
-            createConfiguredWebView(tabId, tab?.url ?: BrowserTab.URL_X_HOME)
+            val startUrl = tab?.url?.takeIf { it != BrowserTab.URL_HOME } ?: "about:blank"
+            createConfiguredWebView(tabId, startUrl)
         }
     }
 
-    fun createNewTab(initialUrl: String = BrowserTab.URL_X_HOME) {
-        val defaultTitle = if (PlatformDetector.isBilibiliDomain(initialUrl)) "哔哩哔哩" else "主页 / X"
-        val tab = BrowserTab(title = defaultTitle, url = initialUrl)
+    fun createNewTab(initialUrl: String = BrowserTab.URL_HOME) {
+        val normalized = rewriteBiliMobileUrl(initialUrl)
+        val defaultTitle = when {
+            normalized == BrowserTab.URL_HOME -> "主页"
+            PlatformDetector.isBilibiliDomain(normalized) -> "哔哩哔哩"
+            PlatformDetector.isXDomain(normalized) -> "主页 / X"
+            else -> Uri.parse(normalized).host ?: "新标签页"
+        }
+        val tab = BrowserTab(title = defaultTitle, url = normalized)
         tabs.add(tab)
         activeTabId.value = tab.id
-        externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(initialUrl)) null else initialUrl
+        showAddressBar.value = true
+        externalUrlBanner.value = if (normalized == BrowserTab.URL_HOME || PlatformDetector.isInAppBrowserDomain(normalized)) {
+            null
+        } else {
+            normalized
+        }
     }
 
-    fun switchOrCreateSiteTab(isBilibili: Boolean) {
-        val existing = tabs.lastOrNull { it.isBilibili == isBilibili }
-        if (existing != null) {
-            selectTab(existing.id)
-        } else {
-            createNewTab(if (isBilibili) BrowserTab.URL_BILI_HOME else BrowserTab.URL_X_HOME)
+    fun navigateActiveTab(rawInput: String) {
+        val targetUrl = normalizeNavigationInput(rawInput) ?: return
+        val tab = activeTab() ?: return
+        val finalUrl = rewriteBiliMobileUrl(targetUrl)
+
+        showAddressBar.value = true
+        updateTabMeta(tab.id, title = Uri.parse(finalUrl).host ?: finalUrl, url = finalUrl, wv = webViews[tab.id])
+
+        val existingWv = webViews[tab.id]
+        if (existingWv != null) {
+            applyUserAgentForUrl(tab.id, existingWv, finalUrl)
+            existingWv.loadUrl(finalUrl)
         }
     }
 
     fun selectTab(tabId: String) {
         if (tabs.any { it.id == tabId }) {
             activeTabId.value = tabId
+            showAddressBar.value = true
             val currentUrl = tabs.first { it.id == tabId }.url
-            externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(currentUrl)) null else currentUrl
+            externalUrlBanner.value = if (currentUrl == BrowserTab.URL_HOME || PlatformDetector.isInAppBrowserDomain(currentUrl)) {
+                null
+            } else {
+                currentUrl
+            }
         }
     }
 
     fun closeTab(tabId: String) {
         if (tabs.size <= 1) {
             val only = tabs.first()
-            val resetUrl = if (only.isBilibili) BrowserTab.URL_BILI_HOME else BrowserTab.URL_X_HOME
-            webViews[only.id]?.loadUrl(resetUrl)
+            webViews.remove(only.id)?.destroy()
+            mobileUserAgents.remove(only.id)
+            tabs[0] = BrowserTab(id = only.id, title = "主页", url = BrowserTab.URL_HOME)
+            showAddressBar.value = true
+            externalUrlBanner.value = null
             return
         }
         val idx = tabs.indexOfFirst { it.id == tabId }
         if (idx == -1) return
         tabs.removeAt(idx)
         webViews.remove(tabId)?.destroy()
+        mobileUserAgents.remove(tabId)
         if (activeTabId.value == tabId) {
             val next = tabs[idx.coerceAtMost(tabs.lastIndex)]
             activeTabId.value = next.id
-            externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(next.url)) null else next.url
+            showAddressBar.value = true
+            externalUrlBanner.value = if (next.isHomePage || PlatformDetector.isInAppBrowserDomain(next.url)) {
+                null
+            } else {
+                next.url
+            }
         }
     }
 
@@ -117,12 +170,14 @@ class BrowserTabManager(
         toRemove.forEach { id ->
             tabs.removeAll { it.id == id }
             webViews.remove(id)?.destroy()
+            mobileUserAgents.remove(id)
         }
     }
 
     fun goBack(): Boolean {
         val wv = activeWebView() ?: return false
         if (wv.canGoBack()) {
+            showAddressBar.value = true
             wv.goBack()
             return true
         }
@@ -131,45 +186,90 @@ class BrowserTabManager(
 
     fun goForward() {
         val wv = activeWebView() ?: return
-        if (wv.canGoForward()) wv.goForward()
+        if (wv.canGoForward()) {
+            showAddressBar.value = true
+            wv.goForward()
+        }
     }
 
     fun reload() {
+        showAddressBar.value = true
         activeWebView()?.reload()
-    }
-
-    fun onPause() {
-        webViews.values.forEach { it.onPause() }
-    }
-
-    fun onResume() {
-        webViews.values.forEach { it.onResume() }
     }
 
     fun destroyAll() {
         webViews.values.forEach { it.destroy() }
         webViews.clear()
+        mobileUserAgents.clear()
     }
 
     private fun updateTabMeta(tabId: String, title: String? = null, url: String? = null, wv: WebView? = null) {
         val idx = tabs.indexOfFirst { it.id == tabId }
         if (idx == -1) return
         val old = tabs[idx]
-        val nextUrl = url ?: old.url
+        if (old.isHomePage && url.isNullOrBlank()) return
+        val nextUrl = if (url == "about:blank" && old.isHomePage) BrowserTab.URL_HOME else (url ?: old.url)
         tabs[idx] = old.copy(
-            title = title?.takeIf { it.isNotBlank() } ?: old.title,
+            title = title?.takeIf { it.isNotBlank() && it != "about:blank" } ?: old.title,
             url = nextUrl,
             canGoBack = wv?.canGoBack() ?: old.canGoBack,
             canGoForward = wv?.canGoForward() ?: old.canGoForward
         )
         if (tabId == activeTabId.value) {
-            externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(nextUrl)) null else nextUrl
+            externalUrlBanner.value = if (nextUrl == BrowserTab.URL_HOME || PlatformDetector.isInAppBrowserDomain(nextUrl)) {
+                null
+            } else {
+                nextUrl
+            }
         }
+    }
+
+    private fun applyUserAgentForUrl(tabId: String, wv: WebView, url: String?) {
+        val settings = wv.settings
+        val mobileUa = mobileUserAgents.getOrPut(tabId) {
+            settings.userAgentString.replace("; wv)", ")")
+        }
+        val targetUa = if (PlatformDetector.isBilibiliDomain(url)) DESKTOP_PC_UA else mobileUa
+        if (settings.userAgentString != targetUa) {
+            settings.userAgentString = targetUa
+        }
+    }
+
+    private fun rewriteBiliMobileUrl(url: String): String {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
+        val host = uri.host?.lowercase().orEmpty()
+        return if (host == "m.bilibili.com") {
+            uri.buildUpon().authority("www.bilibili.com").build().toString()
+        } else {
+            url
+        }
+    }
+
+    private fun normalizeNavigationInput(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
+            return clean
+        }
+        if (' ' !in clean && '.' in clean) {
+            return "https://$clean"
+        }
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        return "https://www.bing.com/search?q=$encoded"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(tabId: String, initialUrl: String): WebView {
-        val wv = WebView(context)
+        val wv = ObservableWebView(context) { scrollY, oldScrollY ->
+            if (tabId == activeTabId.value) {
+                val delta = scrollY - oldScrollY
+                if (delta > 12 && scrollY > 48) {
+                    showAddressBar.value = false
+                } else if (delta < -12 || scrollY <= 16) {
+                    showAddressBar.value = true
+                }
+            }
+        }
         val settings = wv.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -178,7 +278,12 @@ class BrowserTabManager(
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
+        settings.setSupportZoom(true)
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+
+        mobileUserAgents[tabId] = settings.userAgentString.replace("; wv)", ")")
+        applyUserAgentForUrl(tabId, wv, initialUrl)
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -214,7 +319,13 @@ class BrowserTabManager(
             WebViewCompat.addDocumentStartJavaScript(
                 wv,
                 biliInterceptorScript,
-                setOf("https://m.bilibili.com", "https://www.bilibili.com", "https://t.bilibili.com")
+                setOf(
+                    "https://www.bilibili.com",
+                    "https://m.bilibili.com",
+                    "https://t.bilibili.com",
+                    "https://space.bilibili.com",
+                    "https://search.bilibili.com"
+                )
             )
         }
 
@@ -223,13 +334,19 @@ class BrowserTabManager(
                 val uri = request.url
                 val scheme = uri.scheme?.lowercase().orEmpty()
                 if (scheme !in setOf("http", "https", "about")) {
-                    // Block custom app deep-links (bilibili://, intent://, etc.) from hijacking WebView
                     return true
                 }
-                val targetUrl = uri.toString()
-                if (!PlatformDetector.isInAppBrowserDomain(targetUrl) && tabId == activeTabId.value) {
-                    if (PlatformDetector.detectBackendPlatformLabel(targetUrl) != null) {
-                        externalUrlBanner.value = targetUrl
+                val rawUrl = uri.toString()
+                val rewritten = rewriteBiliMobileUrl(rawUrl)
+                if (rewritten != rawUrl) {
+                    applyUserAgentForUrl(tabId, view, rewritten)
+                    view.loadUrl(rewritten)
+                    return true
+                }
+                applyUserAgentForUrl(tabId, view, rawUrl)
+                if (!PlatformDetector.isInAppBrowserDomain(rawUrl) && tabId == activeTabId.value) {
+                    if (PlatformDetector.detectBackendPlatformLabel(rawUrl) != null) {
+                        externalUrlBanner.value = rawUrl
                     }
                 }
                 return false
@@ -261,7 +378,14 @@ class BrowserTabManager(
             }
         }
 
-        wv.loadUrl(initialUrl)
+        if (initialUrl != "about:blank") {
+            wv.loadUrl(initialUrl)
+        }
         return wv
+    }
+
+    companion object {
+        const val DESKTOP_PC_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     }
 }

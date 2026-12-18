@@ -9,9 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 data class ServerConfigState(
-    val activeBaseUrl: String = "http://192.168.1.100:8000",
-    val lanBaseUrl: String = "http://192.168.1.100:8000",
-    val publicBaseUrl: String = "",
+    val activeBaseUrl: String = SettingsStore.DEFAULT_PUBLIC_URL,
+    val lanBaseUrl: String = SettingsStore.DEFAULT_LAN_URL,
+    val publicBaseUrl: String = SettingsStore.DEFAULT_PUBLIC_URL,
     val onboardingCompleted: Boolean = false,
     val backendSkipped: Boolean = false,
     val sessionCookie: String = ""
@@ -43,23 +43,19 @@ class SettingsStore(context: Context) {
 
     private fun loadState(): ServerConfigState {
         return ServerConfigState(
-            activeBaseUrl = prefs.getString(KEY_ACTIVE_URL, "http://192.168.1.100:8000") ?: "http://192.168.1.100:8000",
-            lanBaseUrl = prefs.getString(KEY_LAN_URL, "http://192.168.1.100:8000") ?: "http://192.168.1.100:8000",
-            publicBaseUrl = prefs.getString(KEY_PUBLIC_URL, "") ?: "",
+            activeBaseUrl = prefs.getString(KEY_ACTIVE_URL, DEFAULT_PUBLIC_URL) ?: DEFAULT_PUBLIC_URL,
+            lanBaseUrl = prefs.getString(KEY_LAN_URL, DEFAULT_LAN_URL) ?: DEFAULT_LAN_URL,
+            publicBaseUrl = prefs.getString(KEY_PUBLIC_URL, DEFAULT_PUBLIC_URL) ?: DEFAULT_PUBLIC_URL,
             onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
             backendSkipped = prefs.getBoolean(KEY_BACKEND_SKIPPED, false),
             sessionCookie = prefs.getString(KEY_SESSION_COOKIE, "") ?: ""
         )
     }
 
-    fun normalizeUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        if (trimmed.isEmpty()) return ""
-        return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
-            trimmed
-        } else {
-            "http://$trimmed"
-        }
+    fun normalizeUrl(raw: String): String = normalizeServerUrl(raw)
+
+    fun defaultAccessPassword(): String {
+        return DEFAULT_ACCESS_MASK.map { (it xor DEFAULT_ACCESS_KEY).toChar() }.joinToString("")
     }
 
     fun updateServerUrls(activeUrl: String, lanUrl: String? = null, publicUrl: String? = null) {
@@ -90,11 +86,35 @@ class SettingsStore(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_PUBLIC_URL = "https://ai.zsitai.xyz"
+        const val DEFAULT_LAN_URL = "http://192.168.1.100:8000"
+
         private const val KEY_ACTIVE_URL = "active_base_url"
         private const val KEY_LAN_URL = "lan_base_url"
         private const val KEY_PUBLIC_URL = "public_base_url"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_BACKEND_SKIPPED = "backend_skipped"
         private const val KEY_SESSION_COOKIE = "fv_session_cookie"
+
+        private const val DEFAULT_ACCESS_KEY = 0x5A
+        private val DEFAULT_ACCESS_MASK = intArrayOf(
+            0x36, 0x30, 0x36, 0x68, 0x6A, 0x6A, 0x6C, 0x6B, 0x6B, 0x6A, 0x6D
+        )
+
+        fun normalizeServerUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return ""
+            if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                return trimmed
+            }
+            val lower = trimmed.lowercase()
+            val isLocalOrIp = lower.startsWith("localhost") ||
+                lower.startsWith("127.") ||
+                lower.startsWith("192.168.") ||
+                lower.startsWith("10.") ||
+                lower.startsWith("172.") ||
+                ":" in lower
+            return if (isLocalOrIp) "http://$trimmed" else "https://$trimmed"
+        }
     }
 }

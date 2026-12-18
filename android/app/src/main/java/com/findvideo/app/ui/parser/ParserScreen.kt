@@ -625,14 +625,14 @@ private fun BackendSettingsDialog(
                     value = publicUrl,
                     onValueChange = { publicUrl = it },
                     label = { Text("公网 VPS HTTPS 地址") },
-                    placeholder = { Text("https://dl.example.com") },
+                    placeholder = { Text("https://ai.zsitai.xyz") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("访问密码（如需重新验证可填写）") },
+                    label = { Text("访问密码（留空沿用当前或预置密码）") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -652,14 +652,19 @@ private fun BackendSettingsDialog(
                             err = "请填写当前模式的服务器地址"
                             return@launch
                         }
+                        val normalizedTarget = settingsStore.normalizeUrl(target)
                         settingsStore.updateServerUrls(
-                            activeUrl = target,
+                            activeUrl = normalizedTarget,
                             lanUrl = lanUrl,
                             publicUrl = publicUrl
                         )
-                        if (password.isNotBlank()) {
+                        val shouldLogin = password.isNotBlank() ||
+                            cfg.sessionCookie.isBlank() ||
+                            normalizedTarget != cfg.activeBaseUrl
+                        if (shouldLogin) {
                             busy = true
-                            val res = apiClient.login(target, password)
+                            val effectivePwd = password.ifBlank { settingsStore.defaultAccessPassword() }
+                            val res = apiClient.login(normalizedTarget, effectivePwd)
                             busy = false
                             res.onSuccess { onSaved() }.onFailure { err = it.message }
                         } else {
