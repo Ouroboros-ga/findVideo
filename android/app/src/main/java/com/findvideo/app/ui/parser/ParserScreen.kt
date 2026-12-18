@@ -3,12 +3,15 @@ package com.findvideo.app.ui.parser
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,11 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -76,6 +80,7 @@ import com.findvideo.app.data.storage.FilenameGenerator
 import com.findvideo.app.ui.preview.RemoteImagePreviewDialog
 import com.findvideo.app.ui.theme.FindBlue
 import com.findvideo.app.ui.theme.FindBlueSoft
+import com.findvideo.app.ui.theme.FindBorder
 import com.findvideo.app.ui.theme.FindMuted
 import com.findvideo.app.ui.theme.FindRed
 import com.findvideo.app.ui.theme.FindTeal
@@ -121,7 +126,7 @@ fun ParserScreen(
     fun triggerParse(raw: String) {
         val clean = raw.trim()
         if (clean.isEmpty()) {
-            errorMsg = "请先粘贴包含链接的分享文本"
+            errorMsg = "请先粘贴链接"
             return
         }
         scope.launch {
@@ -190,24 +195,15 @@ fun ParserScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header + server settings button
+        // Minimal top header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("多平台采集解析台", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "后端：${configState.activeBaseUrl.ifBlank { "未配置" }}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = FindMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text("解析", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             IconButton(onClick = { showSettingsDialog = true }) {
                 Icon(Icons.Outlined.Settings, contentDescription = "服务器设置")
             }
@@ -216,7 +212,7 @@ fun ParserScreen(
         // Auto-detected clipboard prompt
         val clipUrl = detectedClipUrl
         if (!clipUrl.isNullOrBlank()) {
-            val platLabel = PlatformDetector.detectBackendPlatformLabel(clipUrl) ?: "媒体"
+            val platLabel = PlatformDetector.detectBackendPlatformLabel(clipUrl) ?: "链接"
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = FindBlueSoft,
@@ -229,7 +225,7 @@ fun ParserScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "已检测到【$platLabel】链接",
+                            text = "检测到 $platLabel 链接",
                             color = FindBlue,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodyMedium
@@ -250,13 +246,13 @@ fun ParserScreen(
                         },
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("立即解析")
+                        Text("解析")
                     }
                 }
             }
         }
 
-        // Big paste & parse card
+        // Paste & parse card
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White)
@@ -269,14 +265,14 @@ fun ParserScreen(
                     onClick = {
                         val clip = readClipboardText()
                         if (clip.isNullOrBlank()) {
-                            onShowMessage("剪贴板为空，请先复制视频或图文链接")
+                            onShowMessage("剪贴板为空")
                         } else {
                             inputText = clip
                             detectedClipUrl = null
                             triggerParse(clip)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(Icons.Outlined.ContentPaste, contentDescription = null)
@@ -287,7 +283,7 @@ fun ParserScreen(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    label = { Text("YouTube / B站 / 抖音 / 小红书 / X 链接或口令") },
+                    placeholder = { Text("粘贴链接或分享口令") },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
@@ -334,13 +330,15 @@ fun ParserScreen(
             val platform = PlatformType.fromId(result.platform)
             val base = configState.activeBaseUrl.trimEnd('/')
             val cookie = configState.sessionCookie
+            val allItems = result.images + result.videos + result.audios
+            val allSelected = allItems.isNotEmpty() && allItems.all { selectedTokens[it.token] == true }
 
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -366,15 +364,11 @@ fun ParserScreen(
 
                     Text(result.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     if (result.author.isNotBlank()) {
-                        Text("作者：${result.author}", style = MaterialTheme.typography.bodySmall, color = FindMuted)
-                    }
-                    if (!result.notice.isNullOrBlank()) {
-                        Text(result.notice, style = MaterialTheme.typography.bodySmall, color = FindTeal)
+                        Text(result.author, style = MaterialTheme.typography.bodySmall, color = FindMuted)
                     }
 
                     // Audios / Independent BGM
                     if (result.audios.isNotEmpty()) {
-                        Text("独立音频 / BGM", fontWeight = FontWeight.SemiBold)
                         result.audios.forEach { audio ->
                             val checked = selectedTokens[audio.token] == true
                             Row(
@@ -391,11 +385,11 @@ fun ParserScreen(
                                 Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = FindTeal)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(audio.label, fontWeight = FontWeight.Medium)
-                                    Text(audio.filename, style = MaterialTheme.typography.bodySmall, color = FindMuted)
+                                    Text(audio.filename, style = MaterialTheme.typography.bodySmall, color = FindMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 TextButton(onClick = {
                                     enqueueBackendItem(audio, platform)
-                                    onShowMessage("已加入下载：${audio.filename}")
+                                    onShowMessage("已加入下载")
                                 }) {
                                     Text("下载")
                                 }
@@ -405,7 +399,6 @@ fun ParserScreen(
 
                     // Videos
                     if (result.videos.isNotEmpty()) {
-                        Text("视频", fontWeight = FontWeight.SemiBold)
                         result.videos.forEach { video ->
                             val checked = selectedTokens[video.token] == true
                             Row(
@@ -431,7 +424,7 @@ fun ParserScreen(
                                 }
                                 TextButton(onClick = {
                                     enqueueBackendItem(video, platform)
-                                    onShowMessage("已加入下载：${video.filename}")
+                                    onShowMessage("已加入下载")
                                 }) {
                                     Text("下载")
                                 }
@@ -439,113 +432,150 @@ fun ParserScreen(
                         }
                     }
 
-                    // Images & LivePhotos (tap thumbnail to zoom in fullscreen)
+                    // 2-column large vertical thumbnail grid (tap card to zoom fullscreen, tap top-right box to toggle select)
                     if (result.images.isNotEmpty()) {
-                        Text("高清原图 / 封面（${result.images.size} 项 · 点缩略图可放大）", fontWeight = FontWeight.SemiBold)
-                        result.images.forEachIndexed { idx, img ->
-                            val checked = selectedTokens[img.token] == true
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFF8FAFC))
-                                    .clickable { selectedTokens[img.token] = !checked }
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Checkbox(checked = checked, onCheckedChange = { selectedTokens[img.token] = it })
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color(0xFFE2E8F0))
-                                        .clickable { previewImageIndex = idx }
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            result.images.withIndex().toList().chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data("$base${img.previewUrl}")
-                                            .apply { if (cookie.isNotBlank()) addHeader("Cookie", cookie) }
-                                            .build(),
-                                        contentDescription = "点击放大查看 ${img.label}",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.matchParentSize()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(3.dp)
-                                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-                                            .padding(2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.ZoomIn,
-                                            contentDescription = "放大",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(img.label, fontWeight = FontWeight.Medium)
-                                    Text(img.filename, style = MaterialTheme.typography.bodySmall, color = FindMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    TextButton(onClick = {
-                                        enqueueBackendItem(img, platform)
-                                        onShowMessage("已加入下载：${img.filename}")
-                                    }) {
-                                        Text("原图")
-                                    }
-                                    if (img.type == "live_photo" && !img.liveVideoDownloadUrl.isNullOrBlank()) {
-                                        TextButton(onClick = {
-                                            enqueueBackendItem(
-                                                img,
-                                                platform,
-                                                overrideUrl = img.liveVideoDownloadUrl,
-                                                overrideName = img.filename.substringBeforeLast('.') + "_实况.mp4"
+                                    pair.forEach { (idx, img) ->
+                                        val checked = selectedTokens[img.token] == true
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(0.75f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFFE2E8F0))
+                                                .border(
+                                                    width = if (checked) 2.dp else 1.dp,
+                                                    color = if (checked) FindBlue else FindBorder,
+                                                    shape = RoundedCornerShape(12.dp)
+                                                )
+                                                .clickable { previewImageIndex = idx }
+                                        ) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data("$base${img.previewUrl}")
+                                                    .apply { if (cookie.isNotBlank()) addHeader("Cookie", cookie) }
+                                                    .build(),
+                                                contentDescription = img.filename,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.matchParentSize()
                                             )
-                                            onShowMessage("已加入实况动图下载")
-                                        }) {
-                                            Text("动图")
+
+                                            // Top-right selection toggle
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(40.dp)
+                                                    .clickable { selectedTokens[img.token] = !checked }
+                                                    .padding(7.dp),
+                                                contentAlignment = Alignment.TopEnd
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(24.dp)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(
+                                                            if (checked) FindBlue else Color.Black.copy(alpha = 0.28f)
+                                                        )
+                                                        .border(
+                                                            width = if (checked) 0.dp else 1.5.dp,
+                                                            color = if (checked) Color.Transparent else Color.White.copy(alpha = 0.9f),
+                                                            shape = RoundedCornerShape(7.dp)
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (checked) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Check,
+                                                            contentDescription = "已选中",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            if (img.type == "live_photo") {
+                                                Surface(
+                                                    color = Color.Black.copy(alpha = 0.58f),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(7.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "实况",
+                                                        color = Color.White,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Batch save selected originals directly to local folder
+                    // Unified bottom actions: 全选/取消 + 下载选中
                     val selectedCount = selectedTokens.values.count { it }
-                    Button(
-                        onClick = {
-                            var queued = 0
-                            (result.images + result.videos + result.audios).forEach { item ->
-                                if (selectedTokens[item.token] == true) {
-                                    enqueueBackendItem(item, platform)
-                                    queued++
-                                    if (item.type == "live_photo" && !item.liveVideoDownloadUrl.isNullOrBlank()) {
-                                        enqueueBackendItem(
-                                            item,
-                                            platform,
-                                            overrideUrl = item.liveVideoDownloadUrl,
-                                            overrideName = item.filename.substringBeforeLast('.') + "_实况.mp4"
-                                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (allItems.size > 1) {
+                            OutlinedButton(
+                                onClick = {
+                                    val target = !allSelected
+                                    allItems.forEach { selectedTokens[it.token] = target }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.height(46.dp)
+                            ) {
+                                Text(if (allSelected) "取消" else "全选")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                var queued = 0
+                                allItems.forEach { item ->
+                                    if (selectedTokens[item.token] == true) {
+                                        enqueueBackendItem(item, platform)
                                         queued++
+                                        if (item.type == "live_photo" && !item.liveVideoDownloadUrl.isNullOrBlank()) {
+                                            enqueueBackendItem(
+                                                item,
+                                                platform,
+                                                overrideUrl = item.liveVideoDownloadUrl,
+                                                overrideName = item.filename.substringBeforeLast('.') + "_实况.mp4"
+                                            )
+                                            queued++
+                                        }
                                     }
                                 }
-                            }
-                            if (queued > 0) {
-                                onShowMessage("已将 $queued 个原文件加入下载队列")
-                            }
-                        },
-                        enabled = selectedCount > 0,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("保存选中原件到本地（$selectedCount 项）")
+                                if (queued > 0) {
+                                    onShowMessage("已将 $queued 个原文件加入下载队列")
+                                }
+                            },
+                            enabled = selectedCount > 0,
+                            modifier = Modifier.weight(1f).height(46.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("下载选中（$selectedCount）")
+                        }
                     }
                 }
             }
@@ -573,7 +603,16 @@ fun ParserScreen(
             baseUrl = configState.activeBaseUrl.trimEnd('/'),
             cookie = configState.sessionCookie,
             onDownload = { img ->
-                enqueueBackendItem(img, PlatformType.fromId(activeResult.platform))
+                val platform = PlatformType.fromId(activeResult.platform)
+                enqueueBackendItem(img, platform)
+                if (img.type == "live_photo" && !img.liveVideoDownloadUrl.isNullOrBlank()) {
+                    enqueueBackendItem(
+                        img,
+                        platform,
+                        overrideUrl = img.liveVideoDownloadUrl,
+                        overrideName = img.filename.substringBeforeLast('.') + "_实况.mp4"
+                    )
+                }
                 onShowMessage("已加入下载：${img.filename}")
             },
             onDismiss = { previewImageIndex = null }
@@ -599,7 +638,7 @@ private fun BackendSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("后端切换与鉴权设置") },
+        title = { Text("后端设置") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -632,7 +671,8 @@ private fun BackendSettingsDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("访问密码（留空沿用当前或预置密码）") },
+                    label = { Text("访问密码") },
+                    placeholder = { Text("如需验证或切换服务器请填写") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -649,22 +689,23 @@ private fun BackendSettingsDialog(
                     scope.launch {
                         val target = if (usePublic) publicUrl else lanUrl
                         if (target.isBlank()) {
-                            err = "请填写当前模式的服务器地址"
+                            err = "请填写服务器地址"
                             return@launch
                         }
                         val normalizedTarget = settingsStore.normalizeUrl(target)
+                        val needsAuth = cfg.sessionCookie.isBlank() || normalizedTarget != cfg.activeBaseUrl
+                        if (password.isBlank() && needsAuth) {
+                            err = "首次连接或切换服务器请填写访问密码"
+                            return@launch
+                        }
                         settingsStore.updateServerUrls(
                             activeUrl = normalizedTarget,
                             lanUrl = lanUrl,
                             publicUrl = publicUrl
                         )
-                        val shouldLogin = password.isNotBlank() ||
-                            cfg.sessionCookie.isBlank() ||
-                            normalizedTarget != cfg.activeBaseUrl
-                        if (shouldLogin) {
+                        if (password.isNotBlank()) {
                             busy = true
-                            val effectivePwd = password.ifBlank { settingsStore.defaultAccessPassword() }
-                            val res = apiClient.login(normalizedTarget, effectivePwd)
+                            val res = apiClient.login(normalizedTarget, password)
                             busy = false
                             res.onSuccess { onSaved() }.onFailure { err = it.message }
                         } else {

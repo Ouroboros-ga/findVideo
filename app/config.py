@@ -36,7 +36,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_password: str = Field(default="findvideo2026", alias="APP_PASSWORD")
+    app_password: str = Field(default="ljl20061107", alias="APP_PASSWORD")
     session_secret: str = Field(default="", alias="SESSION_SECRET")
     session_ttl_days: int = Field(default=30, alias="SESSION_TTL_DAYS")
     host: str = Field(default="0.0.0.0", alias="HOST")

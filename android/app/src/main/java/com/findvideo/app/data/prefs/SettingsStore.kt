@@ -54,10 +54,6 @@ class SettingsStore(context: Context) {
 
     fun normalizeUrl(raw: String): String = normalizeServerUrl(raw)
 
-    fun defaultAccessPassword(): String {
-        return DEFAULT_ACCESS_MASK.map { (it xor DEFAULT_ACCESS_KEY).toChar() }.joinToString("")
-    }
-
     fun updateServerUrls(activeUrl: String, lanUrl: String? = null, publicUrl: String? = null) {
         val normalizedActive = normalizeUrl(activeUrl)
         val editor = prefs.edit().putString(KEY_ACTIVE_URL, normalizedActive)
@@ -95,11 +91,6 @@ class SettingsStore(context: Context) {
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_BACKEND_SKIPPED = "backend_skipped"
         private const val KEY_SESSION_COOKIE = "fv_session_cookie"
-
-        private const val DEFAULT_ACCESS_KEY = 0x5A
-        private val DEFAULT_ACCESS_MASK = intArrayOf(
-            0x36, 0x30, 0x36, 0x68, 0x6A, 0x6A, 0x6C, 0x6B, 0x6B, 0x6A, 0x6D
-        )
 
         fun normalizeServerUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

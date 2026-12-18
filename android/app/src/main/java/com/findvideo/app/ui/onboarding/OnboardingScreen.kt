@@ -85,7 +85,7 @@ fun OnboardingScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "个人无广告双模媒体采集客户端：内置多标签浏览器支持 X 与 B站（PC端）本机直采，其他平台（YouTube / 抖音 / 小红书）连接后端即可一键提取原图与音视频。",
+                text = "内置浏览器支持 X / B站直采，其他平台连接后端即可提取原件。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = FindMuted
             )
@@ -107,7 +107,7 @@ fun OnboardingScreen(
                         Text("隐私隔离存储权限", fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        text = "文件将平铺保存至 Download/FindVideo/<平台>/，并自动创建 .nomedia 避免混入系统相册。",
+                        text = "文件保存在 Download/FindVideo/<平台>/，自动隔离系统相册。",
                         style = MaterialTheme.typography.bodySmall,
                         color = FindMuted
                     )
@@ -152,7 +152,7 @@ fun OnboardingScreen(
                     OutlinedTextField(
                         value = serverUrl,
                         onValueChange = { serverUrl = it },
-                        label = { Text("后端地址（公网 HTTPS 或局域网 HTTP）") },
+                        label = { Text("后端地址") },
                         placeholder = { Text("https://ai.zsitai.xyz") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -161,8 +161,8 @@ fun OnboardingScreen(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("访问密码（留空使用预置密钥）") },
-                        placeholder = { Text("已预置默认访问密码，可直接连接") },
+                        label = { Text("访问密码") },
+                        placeholder = { Text("请输入访问密码") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -186,13 +186,12 @@ fun OnboardingScreen(
                                 loading = true
                                 errorMsg = null
                                 val clean = settingsStore.normalizeUrl(serverUrl)
-                                val effectivePassword = password.ifBlank { settingsStore.defaultAccessPassword() }
                                 settingsStore.updateServerUrls(
                                     activeUrl = clean,
                                     lanUrl = if (clean.startsWith("http://")) clean else null,
                                     publicUrl = if (clean.startsWith("https://")) clean else null
                                 )
-                                val result = apiClient.login(clean, effectivePassword)
+                                val result = apiClient.login(clean, password)
                                 loading = false
                                 result.onSuccess {
                                     storageManager.ensureNomediaAndPlatformDirs()
@@ -202,7 +201,7 @@ fun OnboardingScreen(
                                 }
                             }
                         },
-                        enabled = !loading && serverUrl.isNotBlank(),
+                        enabled = !loading && serverUrl.isNotBlank() && password.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {

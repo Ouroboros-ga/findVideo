@@ -92,7 +92,7 @@ private data class HomeBookmark(
 
 private val HOME_BOOKMARKS = listOf(
     HomeBookmark("X", "X", Color.Black, BrowserTab.URL_X_HOME),
-    HomeBookmark("B站 PC", "B", BiliPink, BrowserTab.URL_BILI_HOME),
+    HomeBookmark("B站", "B", BiliPink, BrowserTab.URL_BILI_HOME),
     HomeBookmark("YouTube", "Y", Color(0xFFE11D48), "https://m.youtube.com/"),
     HomeBookmark("抖音", "抖", Color(0xFF1E293B), "https://www.douyin.com/"),
     HomeBookmark("小红书", "红", FindRed, "https://www.xiaohongshu.com/")
@@ -144,7 +144,7 @@ fun BrowserScreen(
                         .padding(16.dp)
                 ) {
                     Text(
-                        text = "标签页与工具",
+                        text = "标签",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -278,7 +278,7 @@ fun BrowserScreen(
                         ) {
                             Icon(Icons.Outlined.Sync, contentDescription = null, tint = BiliPink, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("同步 B站登录态到后端", color = BiliPink)
+                            Text("同步 B站登录态", color = BiliPink)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -498,16 +498,10 @@ private fun BrowserHomePage(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "拾光浏览器",
+            text = "拾光",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = Color(0xFF0F172A)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "标准浏览 · X 与 B站（PC桌面端）已内置一键下载",
-            style = MaterialTheme.typography.bodySmall,
-            color = FindMuted
         )
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -515,7 +509,7 @@ private fun BrowserHomePage(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("输入网址（如 www.bilibili.com）或搜索内容") },
+            placeholder = { Text("输入网址或搜索") },
             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotBlank()) {
@@ -568,12 +562,5 @@ private fun BrowserHomePage(
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(32.dp))
-        Text(
-            text = "提示：再次点击底部「浏览」Tab 可展开多标签、刷新与前进/后退",
-            style = MaterialTheme.typography.labelSmall,
-            color = FindMuted
-        )
     }
 }

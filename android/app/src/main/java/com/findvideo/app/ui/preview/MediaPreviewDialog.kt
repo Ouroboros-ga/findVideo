@@ -300,7 +300,7 @@ fun RemoteImagePreviewDialog(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${current.label} · 双击或双指缩放",
+                    text = current.label,
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.bodySmall
                 )
