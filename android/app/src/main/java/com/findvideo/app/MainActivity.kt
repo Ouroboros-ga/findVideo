@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.findvideo.app.data.model.MediaItemDto
 import com.findvideo.app.data.model.PlatformType
 import com.findvideo.app.data.model.XMediaEntry
 import com.findvideo.app.data.model.XVideoVariant
@@ -52,6 +53,7 @@ import com.findvideo.app.ui.downloads.DownloadedScreen
 import com.findvideo.app.ui.downloads.DownloadingScreen
 import com.findvideo.app.ui.onboarding.OnboardingScreen
 import com.findvideo.app.ui.parser.ParserScreen
+import com.findvideo.app.ui.preview.RemoteImagePreviewOverlay
 import com.findvideo.app.ui.theme.FindRed
 import com.findvideo.app.ui.theme.FindVideoTheme
 import kotlinx.coroutines.async
@@ -113,6 +115,12 @@ private sealed class ActiveBrowserSheet {
     ) : ActiveBrowserSheet()
 }
 
+private data class ActiveImagePreview(
+    val images: List<MediaItemDto>,
+    val initialIndex: Int,
+    val onDownload: (MediaItemDto) -> Unit
+)
+
 @Composable
 private fun MainRootScreen(
     app: FindVideoApp,
@@ -137,6 +145,7 @@ private fun MainRootScreen(
     var selectedTab by remember { mutableIntStateOf(if (sharedText != null) 1 else 0) }
     var pendingParserText by remember { mutableStateOf(sharedText) }
     var activeSheet by remember { mutableStateOf<ActiveBrowserSheet?>(null) }
+    var activeImagePreview by remember { mutableStateOf<ActiveImagePreview?>(null) }
 
     if (sharedText != null && pendingParserText != sharedText) {
         pendingParserText = sharedText
@@ -318,8 +327,9 @@ private fun MainRootScreen(
         onDispose { tabManager.destroyAll() }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
                 NavigationBarItem(
@@ -435,7 +445,10 @@ private fun MainRootScreen(
                     settingsStore = app.settingsStore,
                     apiClient = app.apiClient,
                     downloadManager = app.downloadManager,
-                    onShowMessage = ::showToast
+                    onShowMessage = ::showToast,
+                    onOpenImagePreview = { images, idx, onDownload ->
+                        activeImagePreview = ActiveImagePreview(images, idx, onDownload)
+                    }
                 )
                 2 -> DownloadingScreen(
                     tasks = activeTasks,
@@ -448,6 +461,18 @@ private fun MainRootScreen(
                     onShowMessage = ::showToast
                 )
             }
+        }
+    }
+
+        activeImagePreview?.let { preview ->
+            RemoteImagePreviewOverlay(
+                images = preview.images,
+                initialIndex = preview.initialIndex,
+                baseUrl = configState.activeBaseUrl.trimEnd('/'),
+                cookie = configState.sessionCookie,
+                onDownload = preview.onDownload,
+                onDismiss = { activeImagePreview = null }
+            )
         }
     }
 

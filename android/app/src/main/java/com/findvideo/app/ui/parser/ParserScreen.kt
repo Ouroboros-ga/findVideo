@@ -77,7 +77,6 @@ import com.findvideo.app.data.model.PlatformType
 import com.findvideo.app.data.network.BackendApiClient
 import com.findvideo.app.data.prefs.SettingsStore
 import com.findvideo.app.data.storage.FilenameGenerator
-import com.findvideo.app.ui.preview.RemoteImagePreviewDialog
 import com.findvideo.app.ui.theme.FindBlue
 import com.findvideo.app.ui.theme.FindBlueSoft
 import com.findvideo.app.ui.theme.FindBorder
@@ -93,7 +92,8 @@ fun ParserScreen(
     settingsStore: SettingsStore,
     apiClient: BackendApiClient,
     downloadManager: DownloadManager,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenImagePreview: (images: List<MediaItemDto>, initialIndex: Int, onDownload: (MediaItemDto) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -106,7 +106,6 @@ fun ParserScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var parseResult by remember { mutableStateOf<ParseResultDto?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
-    var previewImageIndex by remember { mutableStateOf<Int?>(null) }
     val selectedTokens = remember { mutableStateMapOf<String, Boolean>() }
 
     fun readClipboardText(): String? {
@@ -136,7 +135,6 @@ fun ParserScreen(
             loading = false
             res.onSuccess { dto ->
                 parseResult = dto
-                previewImageIndex = null
                 selectedTokens.clear()
                 if (dto.contentKind == "slideshow" || dto.contentKind == "gallery" || dto.contentKind == "mixed") {
                     dto.images.forEach { selectedTokens[it.token] = true }
@@ -453,7 +451,20 @@ fun ParserScreen(
                                                     color = if (checked) FindBlue else FindBorder,
                                                     shape = RoundedCornerShape(12.dp)
                                                 )
-                                                .clickable { previewImageIndex = idx }
+                                                .clickable {
+                                                    onOpenImagePreview(result.images, idx) { img ->
+                                                        enqueueBackendItem(img, platform)
+                                                        if (img.type == "live_photo" && !img.liveVideoDownloadUrl.isNullOrBlank()) {
+                                                            enqueueBackendItem(
+                                                                img,
+                                                                platform,
+                                                                overrideUrl = img.liveVideoDownloadUrl,
+                                                                overrideName = img.filename.substringBeforeLast('.') + "_实况.mp4"
+                                                            )
+                                                        }
+                                                        onShowMessage("已加入下载：${img.filename}")
+                                                    }
+                                                }
                                         ) {
                                             AsyncImage(
                                                 model = ImageRequest.Builder(context)
@@ -591,31 +602,6 @@ fun ParserScreen(
                 showSettingsDialog = false
                 onShowMessage("后端配置与鉴权已更新")
             }
-        )
-    }
-
-    val openPreviewIdx = previewImageIndex
-    val activeResult = parseResult
-    if (openPreviewIdx != null && activeResult != null && activeResult.images.isNotEmpty()) {
-        RemoteImagePreviewDialog(
-            images = activeResult.images,
-            initialIndex = openPreviewIdx,
-            baseUrl = configState.activeBaseUrl.trimEnd('/'),
-            cookie = configState.sessionCookie,
-            onDownload = { img ->
-                val platform = PlatformType.fromId(activeResult.platform)
-                enqueueBackendItem(img, platform)
-                if (img.type == "live_photo" && !img.liveVideoDownloadUrl.isNullOrBlank()) {
-                    enqueueBackendItem(
-                        img,
-                        platform,
-                        overrideUrl = img.liveVideoDownloadUrl,
-                        overrideName = img.filename.substringBeforeLast('.') + "_实况.mp4"
-                    )
-                }
-                onShowMessage("已加入下载：${img.filename}")
-            },
-            onDismiss = { previewImageIndex = null }
         )
     }
 }
