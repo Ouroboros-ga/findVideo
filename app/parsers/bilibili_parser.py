@@ -12,7 +12,13 @@ import yt_dlp
 
 from app.config import Settings
 from app.models import ContentKind, MediaItem, ParseResult
-from app.parsers.base import DESKTOP_UA, ParseError, register_media_item, resolve_redirect
+from app.parsers.base import (
+    DESKTOP_UA,
+    ParseError,
+    inject_cookie_header,
+    register_media_item,
+    resolve_redirect,
+)
 from app.token_store import TokenStore
 from app.utils import format_size, make_http_client, normalize_url_ext, sanitize_filename
 
@@ -47,20 +53,33 @@ def _bili_headers(settings: Settings, referer: str = "https://www.bilibili.com/"
 
 
 def _extract_ytdlp_bili(url: str, settings: Settings) -> dict[str, Any]:
-    opts: dict[str, Any] = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-        "noplaylist": True,
-        "http_headers": _bili_headers(settings),
-    }
-    if settings.proxy_url:
-        opts["proxy"] = settings.proxy_url
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-    if not isinstance(info, dict):
-        raise ParseError("未能解析该 B站视频信息。")
-    return info
+    def _run_once(use_proxy: bool) -> dict[str, Any]:
+        opts: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "noplaylist": True,
+            "http_headers": _bili_headers(settings),
+        }
+        if use_proxy and settings.proxy_url:
+            opts["proxy"] = settings.proxy_url
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            if settings.bilibili_cookie:
+                inject_cookie_header(ydl, settings.bilibili_cookie, ".bilibili.com")
+            info = ydl.extract_info(url, download=False)
+        if not isinstance(info, dict):
+            raise ParseError("未能解析该 B站视频信息。")
+        return info
+
+    try:
+        # Prefer direct domestic connection; fallback to configured proxy on network/geo error
+        return _run_once(use_proxy=False)
+    except ParseError:
+        raise
+    except Exception:
+        if settings.proxy_url:
+            return _run_once(use_proxy=True)
+        raise
 
 
 def _collect_pics_from_module(major: dict[str, Any]) -> list[str]:
@@ -232,6 +251,20 @@ async def _parse_video(url: str, settings: Settings, token_store: TokenStore) ->
     except ParseError:
         raise
     except Exception as exc:
+        msg = str(exc)
+        lower = msg.lower()
+        if "412" in msg or "rate limit" in lower:
+            raise ParseError(
+                "B站触发风控限制（HTTP 412），请在设置中配置 BILIBILI_COOKIE 或直接在 App「浏览」Tab 切换 B站登录后下载。"
+            ) from exc
+        if "login" in lower or "premium" in lower or "supporter" in lower or "-403" in msg:
+            raise ParseError(
+                "该 B站视频需要登录或大会员权限：请使用 App「浏览」Tab 切换 B站登录后直接下载，或在设置中配置 BILIBILI_COOKIE。"
+            ) from exc
+        if "geo-restricted" in lower or "-404" in msg:
+            raise ParseError(
+                "该 B站视频可能受地区限制或已下架；如有代理/大会员 Cookie 可配置后再试，或使用 App「浏览」Tab 直接播放提取。"
+            ) from exc
         raise ParseError(f"B站视频解析失败：{exc}（大会员或高画质内容可配置 BILIBILI_COOKIE）") from exc
 
     source_url = str(info.get("webpage_url") or url)
@@ -257,7 +290,7 @@ async def _parse_video(url: str, settings: Settings, token_store: TokenStore) ->
             media_type="image",
             label="高清封面原图",
             headers=dl_headers,
-            use_proxy=bool(settings.proxy_url),
+            use_proxy=False,
         )
         images.append(cover_item)
         cover_url = cover_item.preview_url
@@ -282,13 +315,19 @@ async def _parse_video(url: str, settings: Settings, token_store: TokenStore) ->
     )
 
     tiers: list[tuple[int, str]] = []
-    for target in (1080, 720, 480):
+    for target in (2160, 1080, 720, 480):
         if any(h >= target for h in heights):
-            tiers.append((target, f"{target}P DASH 合并" if target >= 1080 else f"{target}P MP4"))
+            if target >= 2160:
+                tier_label = "4K 超清 DASH"
+            elif target >= 1080:
+                tier_label = "1080P DASH 合并"
+            else:
+                tier_label = f"{target}P MP4"
+            tiers.append((target, tier_label))
     if not tiers:
         tiers.append((1080, "最佳画质 MP4"))
 
-    for max_h, label in tiers[:2]:
+    for max_h, label in tiers[:3]:
         matching = [
             f
             for f in formats
@@ -305,7 +344,7 @@ async def _parse_video(url: str, settings: Settings, token_store: TokenStore) ->
                 media_type="video",
                 label=label,
                 headers=dl_headers,
-                use_proxy=bool(settings.proxy_url),
+                use_proxy=False,
                 height=max_h,
                 duration=duration,
                 size_hint=format_size(size_val),
@@ -334,7 +373,7 @@ async def _parse_video(url: str, settings: Settings, token_store: TokenStore) ->
             media_type="audio",
             label="纯音频 M4A",
             headers=dl_headers,
-            use_proxy=bool(settings.proxy_url),
+            use_proxy=False,
             duration=duration,
             size_hint=format_size(audio_size),
             ytdlp_url=source_url,
@@ -343,6 +382,10 @@ async def _parse_video(url: str, settings: Settings, token_store: TokenStore) ->
             ytdlp_merge_ext="m4a",
         )
     )
+
+    notice = "B站高画质采用 DASH 音视频分离流，点击下载将自动通过 FFmpeg 合并为完整 MP4。"
+    if not settings.bilibili_cookie:
+        notice += " 如需 1080P60/4K/大会员画质，可在 App「浏览」Tab 切换 B站登录后直接下载或同步 Cookie 到后端。"
 
     return ParseResult(
         platform="bilibili",
@@ -356,7 +399,7 @@ async def _parse_video(url: str, settings: Settings, token_store: TokenStore) ->
         images=images,
         videos=videos,
         audios=audios,
-        notice="B站高画质采用 DASH 音视频分离流，点击下载将自动通过 FFmpeg 合并为完整 MP4。",
+        notice=notice,
     )
 
 

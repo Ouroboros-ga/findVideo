@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import http.cookiejar
+from typing import Any
+from urllib.parse import urljoin
+
 from app.models import MediaItem, MediaType
 from app.token_store import MediaResource, TokenStore
 from app.utils import make_http_client
@@ -97,3 +101,60 @@ async def resolve_redirect(
     async with make_http_client(proxy_url=proxy_url, timeout=timeout, follow_redirects=True) as client:
         resp = await client.get(url, headers=req_headers)
         return str(resp.url)
+
+
+async def resolve_first_redirect(
+    url: str,
+    *,
+    proxy_url: str = "",
+    headers: dict[str, str] | None = None,
+    timeout: float = 15.0,
+) -> str:
+    """Resolve only the first 3xx Location header verbatim without double-following."""
+    req_headers = {"User-Agent": DESKTOP_UA}
+    if headers:
+        req_headers.update(headers)
+    async with make_http_client(proxy_url=proxy_url, timeout=timeout, follow_redirects=False) as client:
+        resp = await client.get(url, headers=req_headers)
+        location = resp.headers.get("location")
+        if 300 <= resp.status_code < 400 and location:
+            return urljoin(url, location)
+        return str(resp.url)
+
+
+def inject_cookie_header(ydl: Any, cookie_header: str, domain: str) -> None:
+    """Populate a YoutubeDL instance's cookiejar from a raw Cookie header string."""
+    if not cookie_header or not cookie_header.strip():
+        return
+    jar = getattr(ydl, "cookiejar", None)
+    if jar is None:
+        return
+    normalized_domain = domain if domain.startswith(".") else f".{domain}"
+    for part in cookie_header.split(";"):
+        piece = part.strip()
+        if not piece or "=" not in piece:
+            continue
+        name, value = piece.split("=", 1)
+        name = name.strip()
+        if not name:
+            continue
+        cookie = http.cookiejar.Cookie(
+            version=0,
+            name=name,
+            value=value.strip(),
+            port=None,
+            port_specified=False,
+            domain=normalized_domain,
+            domain_specified=True,
+            domain_initial_dot=normalized_domain.startswith("."),
+            path="/",
+            path_specified=True,
+            secure=False,
+            expires=None,
+            discard=True,
+            comment=None,
+            comment_url=None,
+            rest={},
+            rfc2109=False,
+        )
+        jar.set_cookie(cookie)

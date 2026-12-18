@@ -7,6 +7,7 @@ import coil.decode.VideoFrameDecoder
 import com.findvideo.app.data.download.DownloadManager
 import com.findvideo.app.data.local.AppDatabase
 import com.findvideo.app.data.network.BackendApiClient
+import com.findvideo.app.data.network.BilibiliDirectClient
 import com.findvideo.app.data.prefs.SettingsStore
 import com.findvideo.app.data.storage.StorageManager
 
@@ -19,6 +20,8 @@ class FindVideoApp : Application(), ImageLoaderFactory {
         private set
     lateinit var apiClient: BackendApiClient
         private set
+    lateinit var biliClient: BilibiliDirectClient
+        private set
     lateinit var downloadManager: DownloadManager
         private set
 
@@ -28,11 +31,13 @@ class FindVideoApp : Application(), ImageLoaderFactory {
         storageManager = StorageManager(this)
         database = AppDatabase.getInstance(this)
         apiClient = BackendApiClient(settingsStore)
+        biliClient = BilibiliDirectClient(apiClient.httpClient)
         downloadManager = DownloadManager(
             dao = database.downloadDao(),
             storageManager = storageManager,
             settingsStore = settingsStore,
-            httpClient = apiClient.httpClient
+            httpClient = apiClient.httpClient,
+            cacheDir = cacheDir
         )
         storageManager.ensureNomediaAndPlatformDirs()
     }

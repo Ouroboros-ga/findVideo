@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -21,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -34,7 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.findvideo.app.data.model.PlatformType
 import com.findvideo.app.data.model.XMediaEntry
+import com.findvideo.app.data.model.XVideoVariant
 import com.findvideo.app.data.model.XTweetBundle
+import com.findvideo.app.data.network.BiliExtractResult
 import com.findvideo.app.data.storage.FilenameGenerator
 import com.findvideo.app.ui.browser.BrowserScreen
 import com.findvideo.app.ui.browser.BrowserTabManager
@@ -85,16 +89,21 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private sealed class ActiveXSheet {
+private sealed class ActiveBrowserSheet {
     data class VideoQuality(
-        val entry: XMediaEntry,
+        val platform: PlatformType,
+        val referer: String,
+        val thumbnailUrl: String,
+        val durationMillis: Long,
         val filename: String,
-        val variants: List<com.findvideo.app.data.model.XVideoVariant>
-    ) : ActiveXSheet()
+        val variants: List<XVideoVariant>
+    ) : ActiveBrowserSheet()
 
     data class MultiSelect(
+        val platform: PlatformType,
+        val referer: String,
         val items: List<SelectableXItem>
-    ) : ActiveXSheet()
+    ) : ActiveBrowserSheet()
 }
 
 @Composable
@@ -117,9 +126,10 @@ private fun MainRootScreen(
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val browserDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var selectedTab by remember { mutableIntStateOf(if (sharedText != null) 1 else 0) }
     var pendingParserText by remember { mutableStateOf(sharedText) }
-    var activeXSheet by remember { mutableStateOf<ActiveXSheet?>(null) }
+    var activeSheet by remember { mutableStateOf<ActiveBrowserSheet?>(null) }
 
     if (sharedText != null && pendingParserText != sharedText) {
         pendingParserText = sharedText
@@ -149,7 +159,6 @@ private fun MainRootScreen(
             maxLength = 30
         )
 
-        // Case A: Single image -> direct background download without interrupting scroll
         if (media.size == 1 && media[0].kind == "image") {
             val single = media[0]
             val filename = FilenameGenerator.buildFilename(stem, single.ext)
@@ -167,12 +176,11 @@ private fun MainRootScreen(
             return
         }
 
-        // Case B: Single video or GIF -> fetch HEAD sizes concurrently & open quality sheet
         if (media.size == 1 && (media[0].kind == "video" || media[0].kind == "gif")) {
             val entry = media[0]
             val filename = FilenameGenerator.buildFilename(stem, "mp4")
             val rawVariants = entry.variants.ifEmpty {
-                listOf(com.findvideo.app.data.model.XVideoVariant(label = "最佳画质", url = entry.url))
+                listOf(XVideoVariant(label = "最佳画质", url = entry.url))
             }
             scope.launch {
                 val withSizes = rawVariants.take(4).map { v ->
@@ -181,8 +189,11 @@ private fun MainRootScreen(
                         v.copy(sizeBytes = size)
                     }
                 }.awaitAll()
-                activeXSheet = ActiveXSheet.VideoQuality(
-                    entry = entry,
+                activeSheet = ActiveBrowserSheet.VideoQuality(
+                    platform = PlatformType.X,
+                    referer = "https://x.com/",
+                    thumbnailUrl = entry.thumbnailUrl,
+                    durationMillis = entry.durationMillis,
                     filename = filename,
                     variants = withSizes
                 )
@@ -190,7 +201,6 @@ private fun MainRootScreen(
             return
         }
 
-        // Case C: Multi-image or mixed tweet -> fetch sizes and open multi-select sheet
         scope.launch {
             val selectable = media.mapIndexed { idx, entry ->
                 async {
@@ -209,14 +219,92 @@ private fun MainRootScreen(
                     )
                 }
             }.awaitAll()
-            activeXSheet = ActiveXSheet.MultiSelect(selectable)
+            activeSheet = ActiveBrowserSheet.MultiSelect(
+                platform = PlatformType.X,
+                referer = "https://x.com/",
+                items = selectable
+            )
+        }
+    }
+
+    fun handleBiliDownloadClick(pageUrl: String) {
+        scope.launch {
+            showToast("正在提取 B站当前页面清晰度...")
+            app.biliClient.extractFromPageUrl(pageUrl).onSuccess { result ->
+                when (result) {
+                    is BiliExtractResult.Video -> {
+                        val stem = FilenameGenerator.cleanTitleStem(
+                            rawText = result.title,
+                            platform = PlatformType.BILIBILI,
+                            author = result.author,
+                            maxLength = 34
+                        )
+                        val filename = FilenameGenerator.buildFilename(stem, "mp4")
+                        if (!result.isLoggedIn) {
+                            showToast("未登录状态仅开放部分画质，登录后可解锁 1080P/4K/大会员")
+                        }
+                        activeSheet = ActiveBrowserSheet.VideoQuality(
+                            platform = PlatformType.BILIBILI,
+                            referer = result.referer,
+                            thumbnailUrl = result.thumbnailUrl,
+                            durationMillis = result.durationMillis,
+                            filename = filename,
+                            variants = result.variants
+                        )
+                    }
+                    is BiliExtractResult.Images -> {
+                        val stem = FilenameGenerator.cleanTitleStem(
+                            rawText = result.title,
+                            platform = PlatformType.BILIBILI,
+                            author = result.author,
+                            maxLength = 34
+                        )
+                        if (result.entries.size == 1) {
+                            val single = result.entries.first()
+                            val filename = FilenameGenerator.buildFilename(stem, single.ext)
+                            app.downloadManager.enqueue(
+                                url = single.url,
+                                platform = PlatformType.BILIBILI,
+                                mediaType = "image",
+                                mimeType = "image/${if (single.ext == "jpg") "jpeg" else single.ext}",
+                                filename = filename,
+                                thumbnailUrl = single.thumbnailUrl,
+                                referer = result.referer,
+                                useWebViewCookie = true
+                            )
+                            showToast("已加入下载：$filename")
+                        } else {
+                            val selectable = result.entries.mapIndexed { idx, entry ->
+                                SelectableXItem(
+                                    entry = entry,
+                                    filename = FilenameGenerator.buildFilename(stem, entry.ext, index = idx + 1),
+                                    selected = true
+                                )
+                            }
+                            activeSheet = ActiveBrowserSheet.MultiSelect(
+                                platform = PlatformType.BILIBILI,
+                                referer = result.referer,
+                                items = selectable
+                            )
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "B站资源提取失败")
+            }
         }
     }
 
     val tabManager = remember {
-        BrowserTabManager(app) { bundle ->
-            scope.launch { handleTweetMediaClick(bundle) }
-        }
+        BrowserTabManager(
+            context = app,
+            onTweetClicked = { bundle ->
+                scope.launch { handleTweetMediaClick(bundle) }
+            },
+            onBiliDownloadClicked = { pageUrl ->
+                handleBiliDownloadClick(pageUrl)
+            }
+        )
     }
 
     DisposableEffect(Unit) {
@@ -229,19 +317,44 @@ private fun MainRootScreen(
             NavigationBar(containerColor = Color.White) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Outlined.Layers, contentDescription = "浏览") },
+                    onClick = {
+                        if (selectedTab == 0) {
+                            scope.launch {
+                                if (browserDrawerState.isOpen) browserDrawerState.close()
+                                else browserDrawerState.open()
+                            }
+                        } else {
+                            selectedTab = 0
+                        }
+                    },
+                    icon = {
+                        BadgedBox(
+                            badge = {
+                                if (tabManager.tabs.size > 1) {
+                                    Badge { Text("${tabManager.tabs.size}") }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Outlined.Layers, contentDescription = "浏览")
+                        }
+                    },
                     label = { Text("浏览") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        scope.launch { if (browserDrawerState.isOpen) browserDrawerState.close() }
+                        selectedTab = 1
+                    },
                     icon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = "解析") },
                     label = { Text("解析") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
+                    onClick = {
+                        scope.launch { if (browserDrawerState.isOpen) browserDrawerState.close() }
+                        selectedTab = 2
+                    },
                     icon = {
                         BadgedBox(
                             badge = {
@@ -258,8 +371,11 @@ private fun MainRootScreen(
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = {
+                        scope.launch {
+                            if (browserDrawerState.isOpen) browserDrawerState.close()
+                            dao.clearAllUnread()
+                        }
                         selectedTab = 3
-                        scope.launch { dao.clearAllUnread() }
                     },
                     icon = {
                         BadgedBox(
@@ -287,6 +403,17 @@ private fun MainRootScreen(
             when (selectedTab) {
                 0 -> BrowserScreen(
                     tabManager = tabManager,
+                    drawerState = browserDrawerState,
+                    hasBiliCookie = app.biliClient.hasLoggedInSession(),
+                    hasBackendUrl = configState.activeBaseUrl.isNotBlank(),
+                    onSyncBiliCookieToBackend = {
+                        scope.launch {
+                            val cookie = app.biliClient.getMergedBilibiliCookie()
+                            app.apiClient.syncBilibiliCookie(cookie)
+                                .onSuccess { showToast("已将 B站登录态同步至后端服务器") }
+                                .onFailure { showToast(it.message ?: "同步失败") }
+                        }
+                    },
                     onSendExternalUrlToParser = { extUrl ->
                         pendingParserText = extUrl
                         selectedTab = 1
@@ -317,48 +444,49 @@ private fun MainRootScreen(
         }
     }
 
-    when (val sheet = activeXSheet) {
-        is ActiveXSheet.VideoQuality -> {
+    when (val sheet = activeSheet) {
+        is ActiveBrowserSheet.VideoQuality -> {
             VideoQualityBottomSheet(
-                thumbnailUrl = sheet.entry.thumbnailUrl,
-                durationMillis = sheet.entry.durationMillis,
+                thumbnailUrl = sheet.thumbnailUrl,
+                durationMillis = sheet.durationMillis,
                 defaultFilename = sheet.filename,
                 variants = sheet.variants,
-                onDismiss = { activeXSheet = null },
+                onDismiss = { activeSheet = null },
                 onDownload = { chosenVariant, finalName ->
-                    activeXSheet = null
+                    activeSheet = null
                     app.downloadManager.enqueue(
                         url = chosenVariant.url,
-                        platform = PlatformType.X,
+                        platform = sheet.platform,
                         mediaType = "video",
                         mimeType = "video/mp4",
                         filename = finalName,
-                        thumbnailUrl = sheet.entry.thumbnailUrl,
-                        referer = "https://x.com/",
+                        thumbnailUrl = sheet.thumbnailUrl,
+                        referer = sheet.referer,
+                        audioUrl = chosenVariant.audioUrl,
                         useWebViewCookie = true
                     )
                     showToast("已开始下载：$finalName")
                 }
             )
         }
-        is ActiveXSheet.MultiSelect -> {
+        is ActiveBrowserSheet.MultiSelect -> {
             MultiMediaSelectBottomSheet(
                 initialItems = sheet.items,
-                onDismiss = { activeXSheet = null },
+                onDismiss = { activeSheet = null },
                 onDownloadSelected = { chosenItems ->
-                    activeXSheet = null
+                    activeSheet = null
                     chosenItems.forEach { item ->
                         val isVideo = item.entry.kind != "image"
                         val dlUrl = item.entry.variants.firstOrNull()?.url ?: item.entry.url
                         val mime = if (isVideo) "video/mp4" else "image/${if (item.entry.ext == "jpg") "jpeg" else item.entry.ext}"
                         app.downloadManager.enqueue(
                             url = dlUrl,
-                            platform = PlatformType.X,
+                            platform = sheet.platform,
                             mediaType = if (isVideo) "video" else "image",
                             mimeType = mime,
                             filename = item.filename,
                             thumbnailUrl = item.entry.thumbnailUrl.ifBlank { item.entry.url },
-                            referer = "https://x.com/",
+                            referer = sheet.referer,
                             useWebViewCookie = true
                         )
                     }

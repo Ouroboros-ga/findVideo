@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -72,6 +73,7 @@ import com.findvideo.app.data.model.PlatformType
 import com.findvideo.app.data.network.BackendApiClient
 import com.findvideo.app.data.prefs.SettingsStore
 import com.findvideo.app.data.storage.FilenameGenerator
+import com.findvideo.app.ui.preview.RemoteImagePreviewDialog
 import com.findvideo.app.ui.theme.FindBlue
 import com.findvideo.app.ui.theme.FindBlueSoft
 import com.findvideo.app.ui.theme.FindMuted
@@ -99,6 +101,7 @@ fun ParserScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var parseResult by remember { mutableStateOf<ParseResultDto?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var previewImageIndex by remember { mutableStateOf<Int?>(null) }
     val selectedTokens = remember { mutableStateMapOf<String, Boolean>() }
 
     fun readClipboardText(): String? {
@@ -128,6 +131,7 @@ fun ParserScreen(
             loading = false
             res.onSuccess { dto ->
                 parseResult = dto
+                previewImageIndex = null
                 selectedTokens.clear()
                 if (dto.contentKind == "slideshow" || dto.contentKind == "gallery" || dto.contentKind == "mixed") {
                     dto.images.forEach { selectedTokens[it.token] = true }
@@ -435,10 +439,10 @@ fun ParserScreen(
                         }
                     }
 
-                    // Images & LivePhotos
+                    // Images & LivePhotos (tap thumbnail to zoom in fullscreen)
                     if (result.images.isNotEmpty()) {
-                        Text("高清原图 / 封面（${result.images.size} 项）", fontWeight = FontWeight.SemiBold)
-                        result.images.forEach { img ->
+                        Text("高清原图 / 封面（${result.images.size} 项 · 点缩略图可放大）", fontWeight = FontWeight.SemiBold)
+                        result.images.forEachIndexed { idx, img ->
                             val checked = selectedTokens[img.token] == true
                             Row(
                                 modifier = Modifier
@@ -451,18 +455,37 @@ fun ParserScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Checkbox(checked = checked, onCheckedChange = { selectedTokens[img.token] = it })
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data("$base${img.previewUrl}")
-                                        .apply { if (cookie.isNotBlank()) addHeader("Cookie", cookie) }
-                                        .build(),
-                                    contentDescription = img.label,
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
                                         .size(64.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color(0xFFE2E8F0))
-                                )
+                                        .clickable { previewImageIndex = idx }
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data("$base${img.previewUrl}")
+                                            .apply { if (cookie.isNotBlank()) addHeader("Cookie", cookie) }
+                                            .build(),
+                                        contentDescription = "点击放大查看 ${img.label}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(3.dp)
+                                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                            .padding(2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ZoomIn,
+                                            contentDescription = "放大",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(img.label, fontWeight = FontWeight.Medium)
                                     Text(img.filename, style = MaterialTheme.typography.bodySmall, color = FindMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -538,6 +561,22 @@ fun ParserScreen(
                 showSettingsDialog = false
                 onShowMessage("后端配置与鉴权已更新")
             }
+        )
+    }
+
+    val openPreviewIdx = previewImageIndex
+    val activeResult = parseResult
+    if (openPreviewIdx != null && activeResult != null && activeResult.images.isNotEmpty()) {
+        RemoteImagePreviewDialog(
+            images = activeResult.images,
+            initialIndex = openPreviewIdx,
+            baseUrl = configState.activeBaseUrl.trimEnd('/'),
+            cookie = configState.sessionCookie,
+            onDownload = { img ->
+                enqueueBackendItem(img, PlatformType.fromId(activeResult.platform))
+                onShowMessage("已加入下载：${img.filename}")
+            },
+            onDismiss = { previewImageIndex = null }
         )
     }
 }

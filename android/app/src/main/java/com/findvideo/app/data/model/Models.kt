@@ -70,7 +70,13 @@ data class XVideoVariant(
     val label: String,
     val url: String,
     val bitrate: Long = 0L,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    val audioUrl: String? = null
+)
+
+@Serializable
+data class SettingsUpdateRequestDto(
+    @SerialName("bilibili_cookie") val bilibiliCookie: String? = null
 )
 
 @Serializable
@@ -95,7 +101,7 @@ data class XTweetBundle(
 
 object PlatformDetector {
     private val supportedPattern = Regex(
-        """https?://[^\s"'<>]*(?:x\.com|twitter\.com|t\.co|youtube\.com|youtu\.be|bilibili\.com|b23\.tv|douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com)[^\s"'<>]*""",
+        """https?://[^\s"'<>]*(?:x\.com|twitter\.com|t\.co|youtube\.com|youtu\.be|bilibili\.com|b23\.tv|bili2233\.cn|douyin\.com|iesdouyin\.com|xiaohongshu\.com|xhslink\.com|xhslink\.cn)[^\s"'<>]*""",
         RegexOption.IGNORE_CASE
     )
 
@@ -109,9 +115,9 @@ object PlatformDetector {
         val lower = url.lowercase()
         return when {
             "youtube.com" in lower || "youtu.be" in lower -> "YouTube"
-            "bilibili.com" in lower || "b23.tv" in lower -> "哔哩哔哩"
+            "bilibili.com" in lower || "b23.tv" in lower || "bili2233.cn" in lower -> "哔哩哔哩"
             "douyin.com" in lower || "iesdouyin.com" in lower -> "抖音"
-            "xiaohongshu.com" in lower || "xhslink.com" in lower -> "小红书"
+            "xiaohongshu.com" in lower || "xhslink.com" in lower || "xhslink.cn" in lower -> "小红书"
             "x.com" in lower || "twitter.com" in lower || "t.co" in lower -> "X (Twitter)"
             else -> null
         }
@@ -128,4 +134,17 @@ object PlatformDetector {
             "accounts.google.com" in lower ||
             "appleid.apple.com" in lower
     }
+
+    fun isBilibiliDomain(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase()
+        return "bilibili.com" in lower ||
+            "b23.tv" in lower ||
+            "bili2233.cn" in lower ||
+            "hdslb.com" in lower ||
+            "biligame.com" in lower ||
+            "passport.bilibili.com" in lower
+    }
+
+    fun isInAppBrowserDomain(url: String?): Boolean = isXDomain(url) || isBilibiliDomain(url)
 }

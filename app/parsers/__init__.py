@@ -30,7 +30,7 @@ def detect_platform(url: str) -> Platform | None:
         return "bilibili"
     if host in {"douyin.com", "v.douyin.com", "iesdouyin.com", "v.iesdouyin.com"} or host.endswith(".douyin.com"):
         return "douyin"
-    if host in {"xiaohongshu.com", "xhslink.com"} or host.endswith(".xiaohongshu.com"):
+    if host in {"xiaohongshu.com", "xhslink.com", "xhslink.cn"} or host.endswith(".xiaohongshu.com"):
         return "xiaohongshu"
     return None
 

@@ -207,7 +207,8 @@ def test_parse_bilibili_b23_video(auth_client, monkeypatch: pytest.MonkeyPatch):
     data = resp.json()
     assert data["platform"] == "bilibili"
     assert data["content_kind"] == "video"
-    assert len(data["videos"]) == 2
+    assert len(data["videos"]) == 3
+    assert "1080P" in data["videos"][0]["label"]
     assert len(data["audios"]) == 1
 
 
@@ -259,6 +260,99 @@ def test_parse_douyin_slideshow_decomposes_images_and_bgm(auth_client):
     assert len(data["images"]) == 2
     assert data["images"][1]["type"] == "live_photo"
     assert data["images"][1]["live_video_download_url"] is not None
+
+
+@respx.mock
+def test_parse_xiaohongshu_xhslink_cn_mobile_notedata_preserves_encoded_token(auth_client):
+    encoded_target = (
+        "https://www.xiaohongshu.com/discovery/item/674051740000000007027a15"
+        "?xsec_token=CBgeL8Dxd1ZWBhwq%3D%3D&xsec_source=app_share"
+    )
+    respx.get("http://xhslink.cn/o/testShort").mock(
+        return_value=httpx.Response(302, headers={"Location": encoded_target})
+    )
+
+    mobile_state = json.dumps(
+        {
+            "noteData": {
+                "data": {
+                    "noteData": {
+                        "noteId": "674051740000000007027a15",
+                        "type": "normal",
+                        "title": "移动端 H5 图文笔记",
+                        "user": {"nickName": "手机端作者"},
+                        "imageList": [
+                            {"traceId": "1040g008312abc", "width": 1080, "height": 1440},
+                        ],
+                    }
+                }
+            }
+        }
+    )
+    respx.get(encoded_target).mock(
+        return_value=httpx.Response(200, text=f"<script>window.__INITIAL_STATE__={mobile_state};</script>")
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": "分享小红书 http://xhslink.cn/o/testShort 给你看"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["platform"] == "xiaohongshu"
+    assert data["author"] == "手机端作者"
+    assert "%3D%3D" in data["source_url"]
+    assert len(data["images"]) == 1
+
+
+@respx.mock
+def test_parse_xiaohongshu_risk_block_returns_actionable_error(auth_client):
+    note_url = "https://www.xiaohongshu.com/explore/65f01234567890abcdef1234"
+    sec_url = "https://www.xiaohongshu.com/404/sec_abc123?source=xhs_sec_server&error_code=300031"
+    respx.get(note_url).mock(return_value=httpx.Response(302, headers={"Location": sec_url}))
+    respx.get(sec_url).mock(return_value=httpx.Response(200, text="<html>xhs_sec_server</html>"))
+    respx.get("https://www.xiaohongshu.com/discovery/item/65f01234567890abcdef1234").mock(
+        return_value=httpx.Response(302, headers={"Location": sec_url})
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": note_url})
+    assert resp.status_code == 422
+    assert "风控" in resp.json()["detail"] or "xsec_token" in resp.json()["detail"]
+
+
+def test_inject_cookie_header_sets_ytdlp_bilibili_logged_in():
+    import yt_dlp
+    import yt_dlp.extractor.bilibili as bili_ext
+    from app.parsers.base import inject_cookie_header
+
+    with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        ie = bili_ext.BiliBiliIE(ydl)
+        assert ie.is_logged_in is False
+        inject_cookie_header(ydl, "SESSDATA=demo_sess_123; bili_jct=abc; DedeUserID=42", ".bilibili.com")
+        assert ie.is_logged_in is True
+
+
+def test_parse_bilibili_4k_tier(auth_client, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        bilibili_parser,
+        "_extract_ytdlp_bili",
+        lambda url, settings: {
+            "webpage_url": url,
+            "title": "B站4K会员测试",
+            "uploader": "4KUP",
+            "duration": 90,
+            "formats": [
+                {"url": "https://upos.bilivideo.com/4k.m4s", "height": 2160, "vcodec": "hev1", "acodec": "none"},
+                {"url": "https://upos.bilivideo.com/1080.m4s", "height": 1080, "vcodec": "avc1", "acodec": "none"},
+                {"url": "https://upos.bilivideo.com/720.mp4", "height": 720, "vcodec": "avc1", "acodec": "mp4a"},
+                {"url": "https://upos.bilivideo.com/audio.m4s", "vcodec": "none", "acodec": "mp4a", "abr": 192},
+            ],
+        },
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": "https://www.bilibili.com/video/BV14KTest999"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["videos"]) == 3
+    assert "4K" in data["videos"][0]["label"]
+
     assert len(data["audios"]) == 1
     assert data["audios"][0]["filename"].endswith("_BGM.mp3")
 
@@ -347,3 +441,96 @@ def test_parse_xiaohongshu_preserves_xsec_token_and_livephoto(auth_client):
     assert len(data["images"]) == 2
     assert data["images"][1]["type"] == "live_photo"
     assert data["images"][1]["live_video_download_url"] is not None
+
+
+@respx.mock
+def test_parse_xiaohongshu_xhslink_cn_mobile_notedata_preserves_encoded_token(auth_client):
+    encoded_target = (
+        "https://www.xiaohongshu.com/discovery/item/674051740000000007027a15"
+        "?xsec_token=CBgeL8Dxd1ZWBhwq%3D%3D&xsec_source=app_share"
+    )
+    respx.get("http://xhslink.cn/o/testShort").mock(
+        return_value=httpx.Response(302, headers={"Location": encoded_target})
+    )
+
+    mobile_state = json.dumps(
+        {
+            "noteData": {
+                "data": {
+                    "noteData": {
+                        "noteId": "674051740000000007027a15",
+                        "type": "normal",
+                        "title": "移动端 H5 图文笔记",
+                        "user": {"nickName": "手机端作者"},
+                        "imageList": [
+                            {"traceId": "1040g008312abc", "width": 1080, "height": 1440},
+                        ],
+                    }
+                }
+            }
+        }
+    )
+    respx.get(encoded_target).mock(
+        return_value=httpx.Response(200, text=f"<script>window.__INITIAL_STATE__={mobile_state};</script>")
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": "分享小红书 http://xhslink.cn/o/testShort 给你看"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["platform"] == "xiaohongshu"
+    assert data["author"] == "手机端作者"
+    assert "%3D%3D" in data["source_url"]
+    assert len(data["images"]) == 1
+
+
+@respx.mock
+def test_parse_xiaohongshu_risk_block_returns_actionable_error(auth_client):
+    note_url = "https://www.xiaohongshu.com/explore/65f01234567890abcdef1234"
+    sec_url = "https://www.xiaohongshu.com/404/sec_abc123?source=xhs_sec_server&error_code=300031"
+    respx.get(note_url).mock(return_value=httpx.Response(302, headers={"Location": sec_url}))
+    respx.get(sec_url).mock(return_value=httpx.Response(200, text="<html>xhs_sec_server</html>"))
+    respx.get("https://www.xiaohongshu.com/discovery/item/65f01234567890abcdef1234").mock(
+        return_value=httpx.Response(302, headers={"Location": sec_url})
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": note_url})
+    assert resp.status_code == 422
+    assert "风控" in resp.json()["detail"] or "xsec_token" in resp.json()["detail"]
+
+
+def test_inject_cookie_header_sets_ytdlp_bilibili_logged_in():
+    import yt_dlp
+    import yt_dlp.extractor.bilibili as bili_ext
+    from app.parsers.base import inject_cookie_header
+
+    with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        ie = bili_ext.BiliBiliIE(ydl)
+        assert ie.is_logged_in is False
+        inject_cookie_header(ydl, "SESSDATA=demo_sess_123; bili_jct=abc; DedeUserID=42", ".bilibili.com")
+        assert ie.is_logged_in is True
+
+
+def test_parse_bilibili_4k_tier(auth_client, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        bilibili_parser,
+        "_extract_ytdlp_bili",
+        lambda url, settings: {
+            "webpage_url": url,
+            "title": "B站4K会员测试",
+            "uploader": "4KUP",
+            "duration": 90,
+            "formats": [
+                {"url": "https://upos.bilivideo.com/4k.m4s", "height": 2160, "vcodec": "hev1", "acodec": "none"},
+                {"url": "https://upos.bilivideo.com/1080.m4s", "height": 1080, "vcodec": "avc1", "acodec": "none"},
+                {"url": "https://upos.bilivideo.com/720.mp4", "height": 720, "vcodec": "avc1", "acodec": "mp4a"},
+                {"url": "https://upos.bilivideo.com/audio.m4s", "vcodec": "none", "acodec": "mp4a", "abr": 192},
+            ],
+        },
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": "https://www.bilibili.com/video/BV14KTest999"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["videos"]) == 3
+    assert "4K" in data["videos"][0]["label"]
+

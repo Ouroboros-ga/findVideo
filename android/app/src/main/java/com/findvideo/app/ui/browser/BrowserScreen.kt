@@ -20,18 +20,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +42,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,14 +59,20 @@ import com.findvideo.app.ui.theme.FindBorder
 import com.findvideo.app.ui.theme.FindMuted
 import kotlinx.coroutines.launch
 
+private val BiliPink = Color(0xFFFB7299)
+
 @Composable
 fun BrowserScreen(
     tabManager: BrowserTabManager,
+    drawerState: DrawerState,
+    hasBiliCookie: Boolean,
+    hasBackendUrl: Boolean,
+    onSyncBiliCookieToBackend: () -> Unit,
     onSendExternalUrlToParser: (String) -> Unit
 ) {
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val activeTab = tabManager.activeTab()
+    val isBiliActive = activeTab?.isBilibili == true
 
     BackHandler(enabled = drawerState.isOpen || activeTab?.canGoBack == true) {
         if (drawerState.isOpen) {
@@ -89,7 +95,7 @@ fun BrowserScreen(
                         .fillMaxHeight()
                         .padding(16.dp)
                 ) {
-                    // Header: 标签 + 新建标签 (Prototype 3)
+                    // Header: 标签 + 新建 X / 新建 B站
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -100,19 +106,31 @@ fun BrowserScreen(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        Button(
-                            onClick = {
-                                tabManager.createNewTab("https://x.com/home")
-                                scope.launch { drawerState.close() }
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = FindBlue)
-                        ) {
-                            Text("新建标签")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = {
+                                    tabManager.createNewTab(BrowserTab.URL_X_HOME)
+                                    scope.launch { drawerState.close() }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.Black)
+                            ) {
+                                Text("新建 X")
+                            }
+                            Button(
+                                onClick = {
+                                    tabManager.createNewTab(BrowserTab.URL_BILI_HOME)
+                                    scope.launch { drawerState.close() }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BiliPink)
+                            ) {
+                                Text("新建 B站")
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     LazyColumn(
                         modifier = Modifier.weight(1f),
@@ -140,10 +158,14 @@ fun BrowserScreen(
                                         modifier = Modifier
                                             .size(28.dp)
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.Black),
+                                            .background(if (tab.isBilibili) BiliPink else Color.Black),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("X", color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (tab.isBilibili) "B" else "X",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -172,9 +194,26 @@ fun BrowserScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    // Bottom <- / -> navigation pills + 关闭其他标签 (Prototype 3)
+                    if (hasBiliCookie && hasBackendUrl) {
+                        OutlinedButton(
+                            onClick = {
+                                onSyncBiliCookieToBackend()
+                                scope.launch { drawerState.close() }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, BiliPink.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Sync, contentDescription = null, tint = BiliPink, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("同步 B站登录态到后端", color = BiliPink)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    // Bottom <- / -> navigation pills + 关闭其他标签
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -215,7 +254,7 @@ fun BrowserScreen(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Lightweight top control bar (0 ads; clear hint for X password login)
+                // Clean top bar without left drawer button (re-tap bottom 「浏览」 tab to open drawer)
                 Surface(
                     color = Color.White,
                     shadowElevation = 1.dp
@@ -223,42 +262,57 @@ fun BrowserScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.Layers, contentDescription = "多标签抽屉")
-                                if (tabManager.tabs.size > 1) {
-                                    Text(
-                                        text = "${tabManager.tabs.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .background(FindBlue, CircleShape)
-                                            .padding(horizontal = 4.dp)
-                                    )
-                                }
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isBiliActive) BiliPink else Color.Black),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isBiliActive) "B" else "X",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = activeTab?.title ?: "X (Twitter)",
+                                text = activeTab?.title ?: if (isBiliActive) "哔哩哔哩" else "X (Twitter)",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "请用 X 账密登录 · 点媒体右下角按钮下载",
+                                text = if (isBiliActive) {
+                                    "登录后点右下角粉色按钮下载高画质 · 再点底部「浏览」开标签"
+                                } else {
+                                    "点右下角下载媒体 · 再点底部「浏览」开标签页历史"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = FindMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        FilterChip(
+                            selected = isBiliActive,
+                            onClick = { tabManager.switchOrCreateSiteTab(!isBiliActive) },
+                            label = {
+                                Text(
+                                    text = if (isBiliActive) "切到 X" else "B站",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BiliPink.copy(alpha = 0.14f),
+                                selectedLabelColor = BiliPink
+                            )
+                        )
                         IconButton(onClick = { tabManager.reload() }) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
                         }

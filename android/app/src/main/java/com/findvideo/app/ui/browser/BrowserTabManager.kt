@@ -21,18 +21,30 @@ import java.util.UUID
 data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "主页 / X",
-    val url: String = "https://x.com/home",
+    val url: String = URL_X_HOME,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false
-)
+) {
+    val isBilibili: Boolean
+        get() = PlatformDetector.isBilibiliDomain(url)
+
+    companion object {
+        const val URL_X_HOME = "https://x.com/home"
+        const val URL_BILI_HOME = "https://m.bilibili.com/"
+    }
+}
 
 class BrowserTabManager(
     private val context: Context,
-    private val onTweetClicked: (XTweetBundle) -> Unit
+    private val onTweetClicked: (XTweetBundle) -> Unit,
+    private val onBiliDownloadClicked: (String) -> Unit
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val interceptorScript: String by lazy {
+    private val xInterceptorScript: String by lazy {
         context.assets.open("x_interceptor.js").bufferedReader().use { it.readText() }
+    }
+    private val biliInterceptorScript: String by lazy {
+        context.assets.open("bili_interceptor.js").bufferedReader().use { it.readText() }
     }
 
     val tabs = mutableStateListOf<BrowserTab>()
@@ -42,7 +54,7 @@ class BrowserTabManager(
     private val webViews = mutableMapOf<String, WebView>()
 
     init {
-        createNewTab("https://x.com/home")
+        createNewTab(BrowserTab.URL_X_HOME)
     }
 
     fun activeTab(): BrowserTab? = tabs.firstOrNull { it.id == activeTabId.value }
@@ -52,30 +64,40 @@ class BrowserTabManager(
     fun getOrCreateWebView(tabId: String): WebView {
         return webViews.getOrPut(tabId) {
             val tab = tabs.firstOrNull { it.id == tabId }
-            createConfiguredWebView(tabId, tab?.url ?: "https://x.com/home")
+            createConfiguredWebView(tabId, tab?.url ?: BrowserTab.URL_X_HOME)
         }
     }
 
-    fun createNewTab(initialUrl: String = "https://x.com/home") {
-        val tab = BrowserTab(url = initialUrl)
+    fun createNewTab(initialUrl: String = BrowserTab.URL_X_HOME) {
+        val defaultTitle = if (PlatformDetector.isBilibiliDomain(initialUrl)) "哔哩哔哩" else "主页 / X"
+        val tab = BrowserTab(title = defaultTitle, url = initialUrl)
         tabs.add(tab)
         activeTabId.value = tab.id
-        externalUrlBanner.value = if (PlatformDetector.isXDomain(initialUrl)) null else initialUrl
+        externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(initialUrl)) null else initialUrl
+    }
+
+    fun switchOrCreateSiteTab(isBilibili: Boolean) {
+        val existing = tabs.lastOrNull { it.isBilibili == isBilibili }
+        if (existing != null) {
+            selectTab(existing.id)
+        } else {
+            createNewTab(if (isBilibili) BrowserTab.URL_BILI_HOME else BrowserTab.URL_X_HOME)
+        }
     }
 
     fun selectTab(tabId: String) {
         if (tabs.any { it.id == tabId }) {
             activeTabId.value = tabId
             val currentUrl = tabs.first { it.id == tabId }.url
-            externalUrlBanner.value = if (PlatformDetector.isXDomain(currentUrl)) null else currentUrl
+            externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(currentUrl)) null else currentUrl
         }
     }
 
     fun closeTab(tabId: String) {
         if (tabs.size <= 1) {
-            // Keep at least one tab and reset to home
             val only = tabs.first()
-            webViews[only.id]?.loadUrl("https://x.com/home")
+            val resetUrl = if (only.isBilibili) BrowserTab.URL_BILI_HOME else BrowserTab.URL_X_HOME
+            webViews[only.id]?.loadUrl(resetUrl)
             return
         }
         val idx = tabs.indexOfFirst { it.id == tabId }
@@ -85,7 +107,7 @@ class BrowserTabManager(
         if (activeTabId.value == tabId) {
             val next = tabs[idx.coerceAtMost(tabs.lastIndex)]
             activeTabId.value = next.id
-            externalUrlBanner.value = if (PlatformDetector.isXDomain(next.url)) null else next.url
+            externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(next.url)) null else next.url
         }
     }
 
@@ -141,7 +163,7 @@ class BrowserTabManager(
             canGoForward = wv?.canGoForward() ?: old.canGoForward
         )
         if (tabId == activeTabId.value) {
-            externalUrlBanner.value = if (PlatformDetector.isXDomain(nextUrl)) null else nextUrl
+            externalUrlBanner.value = if (PlatformDetector.isInAppBrowserDomain(nextUrl)) null else nextUrl
         }
     }
 
@@ -156,7 +178,6 @@ class BrowserTabManager(
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        // Strip "; wv)" marker so X serves standard mobile Chrome experience
         settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
 
         val cookieManager = CookieManager.getInstance()
@@ -173,6 +194,13 @@ class BrowserTabManager(
                         onTweetClicked(bundle)
                     }
                 }
+
+                @JavascriptInterface
+                fun onBiliDownloadClick(pageUrl: String) {
+                    if (pageUrl.isNotBlank()) {
+                        onBiliDownloadClicked(pageUrl)
+                    }
+                }
             },
             "AndroidBridge"
         )
@@ -180,15 +208,26 @@ class BrowserTabManager(
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(
                 wv,
-                interceptorScript,
+                xInterceptorScript,
                 setOf("https://x.com", "https://mobile.x.com", "https://twitter.com")
+            )
+            WebViewCompat.addDocumentStartJavaScript(
+                wv,
+                biliInterceptorScript,
+                setOf("https://m.bilibili.com", "https://www.bilibili.com", "https://t.bilibili.com")
             )
         }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val targetUrl = request.url.toString()
-                if (!PlatformDetector.isXDomain(targetUrl) && tabId == activeTabId.value) {
+                val uri = request.url
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                if (scheme !in setOf("http", "https", "about")) {
+                    // Block custom app deep-links (bilibili://, intent://, etc.) from hijacking WebView
+                    return true
+                }
+                val targetUrl = uri.toString()
+                if (!PlatformDetector.isInAppBrowserDomain(targetUrl) && tabId == activeTabId.value) {
                     if (PlatformDetector.detectBackendPlatformLabel(targetUrl) != null) {
                         externalUrlBanner.value = targetUrl
                     }
@@ -200,7 +239,11 @@ class BrowserTabManager(
                 super.onPageFinished(view, url)
                 updateTabMeta(tabId, title = view.title, url = url, wv = view)
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    view.evaluateJavascript(interceptorScript, null)
+                    if (PlatformDetector.isBilibiliDomain(url)) {
+                        view.evaluateJavascript(biliInterceptorScript, null)
+                    } else if (PlatformDetector.isXDomain(url)) {
+                        view.evaluateJavascript(xInterceptorScript, null)
+                    }
                 }
                 CookieManager.getInstance().flush()
             }

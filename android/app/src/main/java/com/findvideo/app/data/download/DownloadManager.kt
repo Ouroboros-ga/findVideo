@@ -17,13 +17,16 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
 
 class DownloadManager(
     private val dao: DownloadDao,
     private val storageManager: StorageManager,
     private val settingsStore: SettingsStore,
-    private val httpClient: OkHttpClient
+    private val httpClient: OkHttpClient,
+    private val cacheDir: File
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val semaphore = Semaphore(3)
@@ -37,6 +40,7 @@ class DownloadManager(
         filename: String,
         thumbnailUrl: String? = null,
         referer: String? = null,
+        audioUrl: String? = null,
         useBackendCookie: Boolean = false,
         useWebViewCookie: Boolean = false
     ) {
@@ -51,6 +55,7 @@ class DownloadManager(
                     thumbnailUrl = thumbnailUrl,
                     status = DownloadStatus.QUEUED,
                     referer = referer,
+                    audioUrl = audioUrl,
                     useBackendCookie = useBackendCookie,
                     useWebViewCookie = useWebViewCookie
                 )
@@ -73,26 +78,117 @@ class DownloadManager(
         }
     }
 
+    private fun buildRequest(url: String, entity: DownloadEntity): Request {
+        val reqBuilder = Request.Builder().url(url)
+        if (!entity.useBackendCookie) {
+            reqBuilder.header("User-Agent", DESKTOP_UA)
+        }
+        if (!entity.referer.isNullOrBlank()) {
+            reqBuilder.header("Referer", entity.referer)
+        }
+        if (entity.useBackendCookie) {
+            val cookie = settingsStore.state.value.sessionCookie
+            if (cookie.isNotBlank()) reqBuilder.header("Cookie", cookie)
+        }
+        if (entity.useWebViewCookie) {
+            val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+            val wvCookie = runCatching {
+                cm?.getCookie(url)?.takeIf { it.isNotBlank() }
+                    ?: entity.referer?.let { cm?.getCookie(it) }
+            }.getOrNull()
+            if (!wvCookie.isNullOrBlank()) reqBuilder.header("Cookie", wvCookie)
+        }
+        return reqBuilder.build()
+    }
+
+    private suspend fun downloadDashAndMux(id: Long, entity: DownloadEntity) {
+        val tmpDir = File(cacheDir, "dash_$id").apply { mkdirs() }
+        try {
+            val videoFile = File(tmpDir, "video.m4s")
+            val audioFile = File(tmpDir, "audio.m4s")
+            val mergedFile = File(tmpDir, "merged.mp4")
+
+            var baseOffset = 0L
+            var knownTotal = -1L
+            var lastTickBytes = 0L
+            var lastTickTime = System.currentTimeMillis()
+
+            suspend fun downloadPart(partUrl: String, dest: File) {
+                httpClient.newCall(buildRequest(partUrl, entity)).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${resp.code}")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("响应体为空")
+                    val partLen = body.contentLength()
+                    if (partLen > 0L) {
+                        knownTotal = if (knownTotal > 0L) knownTotal + partLen else partLen
+                    }
+                    var partRead = 0L
+                    val buffer = ByteArray(16 * 1024)
+                    body.byteStream().use { input ->
+                        dest.outputStream().use { output ->
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                                partRead += read
+                                val totalDown = baseOffset + partRead
+                                val now = System.currentTimeMillis()
+                                val elapsed = now - lastTickTime
+                                if (elapsed >= 250L) {
+                                    val delta = totalDown - lastTickBytes
+                                    val speed = (delta * 1000L) / elapsed.coerceAtLeast(1L)
+                                    dao.updateProgress(id, DownloadStatus.RUNNING, totalDown, knownTotal, speed)
+                                    lastTickBytes = totalDown
+                                    lastTickTime = now
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+                    baseOffset += partRead
+                }
+            }
+
+            downloadPart(entity.url, videoFile)
+            downloadPart(entity.audioUrl!!, audioFile)
+
+            dao.updateProgress(id, DownloadStatus.RUNNING, baseOffset, baseOffset, 0L)
+            DashMuxer.merge(videoFile, audioFile, mergedFile)
+
+            val platform = PlatformType.fromId(entity.platform)
+            val target = storageManager.prepareOutput(platform, entity.filename, entity.mimeType)
+            FileInputStream(mergedFile).use { input ->
+                target.openOutputStream().use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                    output.flush()
+                }
+            }
+            val finalName = target.absolutePath?.substringAfterLast('/') ?: entity.filename
+            dao.markCompleted(
+                id = id,
+                localPath = target.displayPath,
+                uri = target.mediaStoreUri?.toString(),
+                filename = finalName,
+                bytes = mergedFile.length()
+            )
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
     private fun launchDownloadJob(id: Long) {
         val job = scope.launch {
             semaphore.withPermit {
                 val entity = dao.getById(id) ?: return@withPermit
                 try {
                     dao.updateProgress(id, DownloadStatus.RUNNING, 0L, -1L, 0L)
-                    val reqBuilder = Request.Builder().url(entity.url)
-                    if (!entity.referer.isNullOrBlank()) {
-                        reqBuilder.header("Referer", entity.referer)
-                    }
-                    if (entity.useBackendCookie) {
-                        val cookie = settingsStore.state.value.sessionCookie
-                        if (cookie.isNotBlank()) reqBuilder.header("Cookie", cookie)
-                    }
-                    if (entity.useWebViewCookie) {
-                        val wvCookie = runCatching { CookieManager.getInstance().getCookie(entity.url) }.getOrNull()
-                        if (!wvCookie.isNullOrBlank()) reqBuilder.header("Cookie", wvCookie)
+                    if (!entity.audioUrl.isNullOrBlank()) {
+                        downloadDashAndMux(id, entity)
+                        return@withPermit
                     }
 
-                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    httpClient.newCall(buildRequest(entity.url, entity)).execute().use { resp ->
                         if (!resp.isSuccessful) {
                             throw IllegalStateException("HTTP ${resp.code}")
                         }
@@ -148,5 +244,10 @@ class DownloadManager(
             }
         }
         activeJobs[id] = job
+    }
+
+    companion object {
+        private const val DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     }
 }

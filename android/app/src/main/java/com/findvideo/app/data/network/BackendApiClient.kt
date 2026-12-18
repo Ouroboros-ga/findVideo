@@ -5,6 +5,7 @@ import com.findvideo.app.data.model.AuthStatusDto
 import com.findvideo.app.data.model.LoginRequestDto
 import com.findvideo.app.data.model.ParseRequestDto
 import com.findvideo.app.data.model.ParseResultDto
+import com.findvideo.app.data.model.SettingsUpdateRequestDto
 import com.findvideo.app.data.prefs.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -117,6 +118,34 @@ class BackendApiClient(
                     throw IllegalStateException(extractErrorDetail(raw, resp.code))
                 }
                 json.decodeFromString(ParseResultDto.serializer(), raw)
+            }
+        }
+    }
+
+    suspend fun syncBilibiliCookie(cookieHeader: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = baseUrl()
+            require(base.isNotBlank()) { "尚未配置 FindVideo 后端地址" }
+            require(cookieHeader.isNotBlank()) { "未检测到 B站登录 Cookie" }
+            val sessionCookie = settingsStore.state.value.sessionCookie
+            val payload = json.encodeToString(
+                SettingsUpdateRequestDto.serializer(),
+                SettingsUpdateRequestDto(bilibiliCookie = cookieHeader)
+            ).toRequestBody(jsonMediaType)
+            val builder = Request.Builder()
+                .url("$base/api/settings")
+                .put(payload)
+            if (sessionCookie.isNotBlank()) {
+                builder.header("Cookie", sessionCookie)
+            }
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val raw = resp.body?.string()
+                if (resp.code == 401) {
+                    throw IllegalStateException("后端会话已过期，请先在「解析」右上角设置中重新验证密码")
+                }
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException(extractErrorDetail(raw, resp.code))
+                }
             }
         }
     }

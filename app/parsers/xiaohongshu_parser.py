@@ -7,26 +7,38 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+from yt_dlp.utils import js_to_json
+
 from app.config import Settings
 from app.models import ContentKind, MediaItem, ParseResult
-from app.parsers.base import DESKTOP_UA, ParseError, register_media_item, resolve_redirect
+from app.parsers.base import (
+    DESKTOP_UA,
+    MOBILE_UA,
+    ParseError,
+    register_media_item,
+    resolve_first_redirect,
+)
 from app.token_store import TokenStore
 from app.utils import make_http_client, normalize_url_ext, sanitize_filename
 
 _NOTE_ID_RE = re.compile(r"/(?:explore|discovery/item|user/profile/[0-9a-f]+)/([0-9a-fA-F]{16,32})")
-_INITIAL_STATE_RE = re.compile(
-    r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>",
-    re.DOTALL,
-)
-_UNDEFINED_VALUE_RE = re.compile(r"(:\s*|,\s*|\[\s*)undefined(?=\s*[,}\]])")
+_STATE_ASSIGN_RE = re.compile(r"window\.__INITIAL_STATE__\s*=\s*\{")
+_UNDEFINED_VALUE_RE = re.compile(r"(:\s*|,\s*|\[\s*)(?:undefined|void\s+0)(?=\s*[,}\]])")
 
 
-def _xhs_headers(settings: Settings) -> dict[str, str]:
+def _xhs_headers(settings: Settings, *, mobile: bool = False) -> dict[str, str]:
     headers = {
-        "User-Agent": DESKTOP_UA,
-        "Referer": "https://www.xiaohongshu.com/",
-        "Accept-Language": "zh-CN,zh;q=0.9",
+        "User-Agent": MOBILE_UA if mobile else DESKTOP_UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
     }
+    if not mobile:
+        headers["Referer"] = "https://www.xiaohongshu.com/"
     if settings.xhs_cookie:
         headers["Cookie"] = settings.xhs_cookie
     return headers
@@ -41,17 +53,60 @@ def _ensure_https(url: str) -> str:
     return clean
 
 
+def _extract_balanced_json_object(text: str, start_brace_idx: int) -> str | None:
+    """Scan from '{' respecting strings and escape sequences to find the matching '}'."""
+    if start_brace_idx < 0 or start_brace_idx >= len(text) or text[start_brace_idx] != "{":
+        return None
+    depth = 0
+    in_string = False
+    quote_char = ""
+    escaped = False
+    for idx in range(start_brace_idx, len(text)):
+        ch = text[idx]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote_char:
+                in_string = False
+            continue
+        if ch in ('"', "'"):
+            in_string = True
+            quote_char = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start_brace_idx : idx + 1]
+    return None
+
+
 def _extract_initial_state(html: str) -> dict[str, Any] | None:
-    match = _INITIAL_STATE_RE.search(html)
+    match = _STATE_ASSIGN_RE.search(html)
     if not match:
         return None
-    raw_json = match.group(1).strip().rstrip(";")
-    cleaned = _UNDEFINED_VALUE_RE.sub(r"\1null", raw_json)
-    try:
-        data = json.loads(cleaned)
-        return data if isinstance(data, dict) else None
-    except json.JSONDecodeError:
+    brace_idx = match.end() - 1
+    raw_json = _extract_balanced_json_object(html, brace_idx)
+    if not raw_json:
         return None
+
+    cleaned = _UNDEFINED_VALUE_RE.sub(r"\1null", raw_json)
+    for candidate in (cleaned, None):
+        text_to_parse = candidate
+        if text_to_parse is None:
+            try:
+                text_to_parse = js_to_json(raw_json)
+            except Exception:
+                continue
+        try:
+            data = json.loads(text_to_parse)
+            if isinstance(data, dict):
+                return data
+        except json.JSONDecodeError:
+            continue
+    return None
 
 
 def _extract_note_from_state(state: dict[str, Any], note_id: str | None) -> dict[str, Any] | None:
@@ -60,13 +115,25 @@ def _extract_note_from_state(state: dict[str, Any], note_id: str | None) -> dict
     if isinstance(detail_map, dict):
         if note_id and isinstance(detail_map.get(note_id), dict):
             nested = detail_map[note_id].get("note")
-            if isinstance(nested, dict):
+            if isinstance(nested, dict) and nested:
                 return nested
         for entry in detail_map.values():
-            if isinstance(entry, dict) and isinstance(entry.get("note"), dict):
+            if isinstance(entry, dict) and isinstance(entry.get("note"), dict) and entry["note"]:
                 return entry["note"]
-    if isinstance(note_section.get("note"), dict):
+    if isinstance(note_section.get("note"), dict) and note_section["note"]:
         return note_section["note"]
+
+    # Mobile H5 state fallback: state["noteData"]["data"]["noteData"]
+    mobile_section = state.get("noteData") or {}
+    if isinstance(mobile_section, dict):
+        mobile_data = mobile_section.get("data") or {}
+        if isinstance(mobile_data, dict):
+            mobile_note = mobile_data.get("noteData")
+            if isinstance(mobile_note, dict) and mobile_note:
+                return mobile_note
+            if mobile_data.get("imageList") or mobile_data.get("video"):
+                return mobile_data
+
     return None
 
 
@@ -93,6 +160,9 @@ def _pick_xhs_image_url(img: dict[str, Any]) -> str | None:
     for entry in info_list:
         if isinstance(entry, dict) and entry.get("url"):
             return _ensure_https(str(entry["url"]))
+    trace_id = img.get("traceId")
+    if isinstance(trace_id, str) and trace_id.strip():
+        return f"https://sns-img-bd.xhscdn.com/{trace_id.strip().lstrip('/')}"
     return None
 
 
@@ -105,7 +175,7 @@ def _build_result_from_note(
     token_store: TokenStore,
 ) -> ParseResult:
     user_info = note.get("user") or {}
-    author = str(user_info.get("nickname") or "")
+    author = str(user_info.get("nickname") or user_info.get("nickName") or "")
     avatar = _ensure_https(str(user_info["avatar"])) if user_info.get("avatar") else None
     raw_title = str(note.get("title") or note.get("desc") or "").strip()
     stem = sanitize_filename(raw_title or f"XHS_{author or 'user'}_{note_id[-6:]}", max_len=50)
@@ -147,7 +217,7 @@ def _build_result_from_note(
                     media_type="video",
                     label="无水印原片 MP4",
                     headers=dl_headers,
-                    use_proxy=bool(settings.proxy_url),
+                    use_proxy=False,
                     duration=float(dur) if dur else None,
                 )
             )
@@ -180,7 +250,7 @@ def _build_result_from_note(
                 media_type="video",
                 label=f"实况动图 {idx}",
                 headers=dl_headers,
-                use_proxy=bool(settings.proxy_url),
+                use_proxy=False,
             )
             live_token = live_item.token
             live_dl = live_item.download_url
@@ -197,7 +267,7 @@ def _build_result_from_note(
                 else (f"实况 LivePhoto {idx}" if live_url else (f"原图 {idx}" if total_imgs > 1 else "高清原图"))
             ),
             headers=dl_headers,
-            use_proxy=bool(settings.proxy_url),
+            use_proxy=False,
             width=img.get("width"),
             height=img.get("height"),
             live_video_token=live_token,
@@ -248,7 +318,7 @@ async def _try_external_xhs_api(
     if not base:
         return None
     try:
-        async with make_http_client(proxy_url=settings.proxy_url, timeout=20.0) as client:
+        async with make_http_client(proxy_url="", timeout=20.0) as client:
             resp = await client.post(
                 f"{base}/xhs/detail",
                 json={"url": url, "download": False},
@@ -282,7 +352,7 @@ async def _try_external_xhs_api(
                             media_type="video",
                             label=f"视频 {idx}",
                             headers=dl_headers,
-                            use_proxy=bool(settings.proxy_url),
+                            use_proxy=False,
                         )
                     )
                 else:
@@ -295,7 +365,7 @@ async def _try_external_xhs_api(
                             media_type="image",
                             label=f"原图 {idx}",
                             headers=dl_headers,
-                            use_proxy=bool(settings.proxy_url),
+                            use_proxy=False,
                         )
                     )
             if not images and not videos:
@@ -316,41 +386,106 @@ async def _try_external_xhs_api(
         return None
 
 
+def _is_risk_blocked_response(final_url: str, html: str) -> bool:
+    lower_url = final_url.lower()
+    if "/404/sec_" in lower_url or "xhs_sec_server" in lower_url or "/login" in lower_url:
+        return True
+    if "captcha" in lower_url:
+        return True
+    return "xhs_sec_server" in html or "error_code=300031" in html
+
+
+async def _fetch_xhs_html(target_url: str, settings: Settings, *, mobile: bool) -> httpx.Response:
+    headers = _xhs_headers(settings, mobile=mobile)
+    try:
+        async with make_http_client(proxy_url="", timeout=20.0) as client:
+            return await client.get(target_url, headers=headers)
+    except httpx.HTTPError:
+        if settings.proxy_url:
+            async with make_http_client(proxy_url=settings.proxy_url, timeout=20.0) as client:
+                return await client.get(target_url, headers=headers)
+        raise
+
+
+def _build_url_variant(resolved_url: str, note_id: str, target_prefix: str) -> str | None:
+    if note_id == "note":
+        return None
+    parsed = urlparse(resolved_url)
+    query_suffix = f"?{parsed.query}" if parsed.query else ""
+    scheme = parsed.scheme or "https"
+    netloc = parsed.netloc or "www.xiaohongshu.com"
+    return f"{scheme}://{netloc}/{target_prefix}/{note_id}{query_suffix}"
+
+
 async def parse_xiaohongshu(url: str, settings: Settings, token_store: TokenStore) -> ParseResult:
     ext_result = await _try_external_xhs_api(url, settings, token_store)
     if ext_result is not None:
         return ext_result
 
     resolved_url = url
-    host = urlparse(url).netloc.lower()
-    headers = _xhs_headers(settings)
-    if "xhslink.com" in host:
-        resolved_url = await resolve_redirect(
-            url,
-            proxy_url=settings.proxy_url,
-            headers=headers,
-        )
+    host = urlparse(url).netloc.lower().split(":", 1)[0]
+    if host in {"xhslink.com", "www.xhslink.com", "xhslink.cn", "www.xhslink.cn"}:
+        short_headers = {
+            "User-Agent": MOBILE_UA,
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        }
+        try:
+            resolved_url = await resolve_first_redirect(url, proxy_url="", headers=short_headers)
+        except httpx.HTTPError:
+            if settings.proxy_url:
+                resolved_url = await resolve_first_redirect(
+                    url, proxy_url=settings.proxy_url, headers=short_headers
+                )
+            else:
+                raise
 
-    match = _NOTE_ID_RE.search(resolved_url)
+    parsed_resolved = urlparse(resolved_url)
+    match = _NOTE_ID_RE.search(parsed_resolved.path)
     note_id = match.group(1) if match else "note"
 
-    async with make_http_client(proxy_url=settings.proxy_url, timeout=20.0) as client:
-        resp = await client.get(resolved_url, headers=headers)
+    attempts: list[tuple[str, bool]] = []
+    if "/discovery/item/" in parsed_resolved.path or "app_share" in parsed_resolved.query:
+        attempts.append((resolved_url, True))
+        attempts.append((resolved_url, False))
+        explore_variant = _build_url_variant(resolved_url, note_id, "explore")
+        if explore_variant and explore_variant != resolved_url:
+            attempts.append((explore_variant, False))
+    else:
+        attempts.append((resolved_url, False))
+        discovery_variant = _build_url_variant(resolved_url, note_id, "discovery/item")
+        if discovery_variant and discovery_variant != resolved_url:
+            attempts.append((discovery_variant, True))
+
+    saw_risk_block = False
+    last_status: int | None = None
+    for attempt_url, use_mobile in attempts:
+        resp = await _fetch_xhs_html(attempt_url, settings, mobile=use_mobile)
+        last_status = resp.status_code
         if resp.status_code != 200:
-            raise ParseError(f"小红书页面请求失败（HTTP {resp.status_code}）。")
+            continue
+        final_url = str(resp.url)
+        if _is_risk_blocked_response(final_url, resp.text):
+            saw_risk_block = True
+            continue
+        state = _extract_initial_state(resp.text)
+        if not state:
+            continue
+        note = _extract_note_from_state(state, note_id if note_id != "note" else None)
+        if note:
+            return _build_result_from_note(
+                note,
+                canonical_url=resolved_url,
+                note_id=str(note.get("noteId") or note_id),
+                settings=settings,
+                token_store=token_store,
+            )
 
-    state = _extract_initial_state(resp.text)
-    if not state:
-        raise ParseError("未能从小红书页面解析状态数据（可能触发验证码或需在设置中填写 XHS_COOKIE）。")
-
-    note = _extract_note_from_state(state, note_id if note_id != "note" else None)
-    if not note:
-        raise ParseError("未在小红书页面中找到笔记正文与媒体信息。")
-
-    return _build_result_from_note(
-        note,
-        canonical_url=resolved_url,
-        note_id=str(note.get("noteId") or note_id),
-        settings=settings,
-        token_store=token_store,
+    if saw_risk_block:
+        raise ParseError(
+            "小红书触发风控或分享链接中的 xsec_token 已失效，请从小红书 App 重新复制完整分享口令，或在设置中配置 XHS_COOKIE。"
+        )
+    if last_status is not None and last_status != 200:
+        raise ParseError(f"小红书页面请求失败（HTTP {last_status}）。")
+    raise ParseError(
+        "未能从小红书页面解析笔记数据（可能缺少有效的 xsec_token，或需在设置中填写 XHS_COOKIE）。"
     )

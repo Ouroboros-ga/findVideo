@@ -8,6 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from typing import AsyncIterator, Iterator
+from urllib.parse import urlparse
 
 import httpx
 import yt_dlp
@@ -18,6 +19,7 @@ from starlette.concurrency import iterate_in_threadpool
 from zipstream import ZIP_STORED, ZipStream
 
 from app.config import Settings
+from app.parsers.base import inject_cookie_header
 from app.token_store import MediaResource
 from app.utils import build_content_disposition, make_http_client, sanitize_filename
 
@@ -49,6 +51,17 @@ def _cleanup_dir(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
+def _infer_cookie_domain(url: str) -> str:
+    host = urlparse(url).netloc.lower().split(":", 1)[0]
+    if "bilibili.com" in host or "b23.tv" in host:
+        return ".bilibili.com"
+    if "youtube.com" in host or "youtu.be" in host:
+        return ".youtube.com"
+    if "x.com" in host or "twitter.com" in host:
+        return ".x.com"
+    return f".{host}" if host else ".bilibili.com"
+
+
 def _download_with_ytdlp_to_dir(resource: MediaResource, tmp_dir: Path, settings: Settings) -> Path:
     outtmpl = str(tmp_dir / "output.%(ext)s")
     headers = {"User-Agent": _DEFAULT_UA}
@@ -74,11 +87,14 @@ def _download_with_ytdlp_to_dir(resource: MediaResource, tmp_dir: Path, settings
                 "preferredcodec": resource.ytdlp_merge_ext,
             }
         ]
-    if settings.proxy_url:
+    if resource.use_proxy and settings.proxy_url:
         opts["proxy"] = settings.proxy_url
 
+    target_url = resource.ytdlp_url or resource.url
     with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([resource.ytdlp_url or resource.url])
+        if resource.ytdlp_cookies_header:
+            inject_cookie_header(ydl, resource.ytdlp_cookies_header, _infer_cookie_domain(target_url))
+        ydl.download([target_url])
 
     files = [p for p in tmp_dir.iterdir() if p.is_file() and not p.name.endswith(".part")]
     if not files:
