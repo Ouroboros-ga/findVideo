@@ -8,11 +8,14 @@ import com.findvideo.app.data.download.DownloadManager
 import com.findvideo.app.data.local.AppDatabase
 import com.findvideo.app.data.network.BackendApiClient
 import com.findvideo.app.data.network.BilibiliDirectClient
+import com.findvideo.app.data.prefs.BrowserDataStore
 import com.findvideo.app.data.prefs.SettingsStore
 import com.findvideo.app.data.storage.StorageManager
 
 class FindVideoApp : Application(), ImageLoaderFactory {
     lateinit var settingsStore: SettingsStore
+        private set
+    lateinit var browserDataStore: BrowserDataStore
         private set
     lateinit var storageManager: StorageManager
         private set
@@ -28,6 +31,7 @@ class FindVideoApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         settingsStore = SettingsStore(this)
+        browserDataStore = BrowserDataStore(this)
         storageManager = StorageManager(this)
         database = AppDatabase.getInstance(this)
         apiClient = BackendApiClient(settingsStore)

@@ -1,5 +1,9 @@
 package com.findvideo.app.ui.browser
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -8,6 +12,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,17 +37,32 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +87,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.findvideo.app.data.prefs.BrowserDataStore
 import com.findvideo.app.ui.theme.FindBlue
 import com.findvideo.app.ui.theme.FindBlueSoft
 import com.findvideo.app.ui.theme.FindBorder
@@ -82,6 +105,8 @@ import com.findvideo.app.ui.theme.FindRed
 import kotlinx.coroutines.launch
 
 private val BiliPink = Color(0xFFFB7299)
+private val HeaderInk = Color(0xFF0F172A)
+private val HeaderPillBg = Color(0xFFEEF1F8)
 
 private data class HomeBookmark(
     val title: String,
@@ -102,19 +127,31 @@ private val HOME_BOOKMARKS = listOf(
 fun BrowserScreen(
     tabManager: BrowserTabManager,
     drawerState: DrawerState,
+    browserDataStore: BrowserDataStore,
     hasBiliCookie: Boolean,
     hasBackendUrl: Boolean,
     onSyncBiliCookieToBackend: () -> Unit,
-    onSendExternalUrlToParser: (String) -> Unit
+    onSendExternalUrlToParser: (String) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val activeTab = tabManager.activeTab()
+
+    val historyEntries by browserDataStore.history.collectAsState()
+    val bookmarkEntries by browserDataStore.bookmarks.collectAsState()
 
     var addressText by remember(activeTab?.id, activeTab?.url) {
         mutableStateOf(if (activeTab?.isHomePage == true) "" else activeTab?.url.orEmpty())
     }
     var addressFocused by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showAddBookmarkDialog by remember { mutableStateOf(false) }
+    var addBookmarkPresetTitle by remember { mutableStateOf("") }
+    var addBookmarkPresetUrl by remember { mutableStateOf("") }
 
     LaunchedEffect(activeTab?.url) {
         if (!addressFocused) {
@@ -129,6 +166,10 @@ fun BrowserScreen(
             tabManager.goBack()
         }
     }
+
+    val currentPageUrl = activeTab?.takeIf { !it.isHomePage }?.url
+    val isCurrentBookmarked = currentPageUrl != null && bookmarkEntries.any { it.url == currentPageUrl }
+    val isDesktopMode = activeTab?.isDesktopMode == true
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -337,56 +378,109 @@ fun BrowserScreen(
         }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (activeTab == null || activeTab.isHomePage) {
-                BrowserHomePage(
-                    onNavigate = { target ->
-                        focusManager.clearFocus()
-                        tabManager.navigateActiveTab(target)
-                    }
-                )
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Auto-collapsing clean browser address bar (no X/Bilibili switcher or refresh button here)
-                    AnimatedVisibility(
-                        visible = tabManager.showAddressBar.value || addressFocused,
-                        enter = expandVertically(),
-                        exit = shrinkVertically()
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Prototype 2 top browser header bar (without feedback button; auto-hides on web scroll)
+                AnimatedVisibility(
+                    visible = activeTab == null ||
+                        activeTab.isHomePage ||
+                        tabManager.showAddressBar.value ||
+                        addressFocused ||
+                        menuExpanded,
+                    enter = expandVertically(),
+                    exit = shrinkVertically()
+                ) {
+                    Surface(
+                        color = Color.White,
+                        shadowElevation = 1.dp
                     ) {
-                        Surface(
-                            color = Color.White,
-                            shadowElevation = 2.dp
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            // 1. Tab switcher square badge [N]
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { scope.launch { drawerState.open() } },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color(0xFFF1F5F9),
-                                    border = BorderStroke(1.dp, if (addressFocused) FindBlue else Color.Transparent),
-                                    modifier = Modifier.fillMaxWidth()
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .border(
+                                            width = 2.dp,
+                                            color = HeaderInk,
+                                            shape = RoundedCornerShape(5.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Text(
+                                        text = "${tabManager.tabs.size.coerceAtMost(99)}",
+                                        color = HeaderInk,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 11.sp
+                                    )
+                                }
+                            }
+
+                            // 2. Home button
+                            IconButton(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    tabManager.navigateActiveTabToHome()
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Home,
+                                    contentDescription = "主页",
+                                    tint = HeaderInk,
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
+
+                            // 3. Pill URL bar with inline refresh / clear
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = HeaderPillBg,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (addressFocused) FindBlue else Color.Transparent
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Public,
-                                            contentDescription = null,
-                                            tint = FindMuted,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        if (addressText.isEmpty()) {
+                                            Text(
+                                                text = "输入网址或搜索",
+                                                color = FindMuted,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         BasicTextField(
                                             value = addressText,
                                             onValueChange = { addressText = it },
                                             singleLine = true,
                                             textStyle = TextStyle(
-                                                color = Color(0xFF0F172A),
-                                                fontSize = 13.sp
+                                                color = HeaderInk,
+                                                fontSize = 14.sp
                                             ),
                                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                                             keyboardActions = KeyboardActions(
@@ -396,31 +490,191 @@ fun BrowserScreen(
                                                 }
                                             ),
                                             modifier = Modifier
-                                                .weight(1f)
+                                                .fillMaxWidth()
                                                 .onFocusChanged { fs ->
                                                     addressFocused = fs.isFocused
                                                     if (!fs.isFocused) {
-                                                        addressText = activeTab.url
+                                                        addressText = if (activeTab?.isHomePage == true) "" else activeTab?.url.orEmpty()
                                                     }
                                                 }
                                         )
-                                        if (addressFocused && addressText.isNotEmpty()) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Close,
-                                                contentDescription = "清除网址",
-                                                tint = FindMuted,
-                                                modifier = Modifier
-                                                    .size(16.dp)
-                                                    .clickable { addressText = "" }
-                                            )
-                                        }
                                     }
+
+                                    if (addressFocused && addressText.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "清除网址",
+                                            tint = FindMuted,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clickable { addressText = "" }
+                                        )
+                                    } else if (activeTab != null && !activeTab.isHomePage) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = "刷新当前页",
+                                            tint = HeaderInk,
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clickable {
+                                                    focusManager.clearFocus()
+                                                    tabManager.reload()
+                                                }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 4. Overflow menu (⋮) matching Prototype 3 (no feedback button, no ads)
+                            Box {
+                                IconButton(
+                                    onClick = { menuExpanded = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "更多选项",
+                                        tint = HeaderInk
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false },
+                                    containerColor = Color.White,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.width(224.dp)
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("新建标签", fontSize = 15.sp, color = HeaderInk) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.AddBox, contentDescription = null, tint = FindMuted)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            tabManager.createNewTab(BrowserTab.URL_HOME)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("分享", fontSize = 15.sp, color = HeaderInk) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Share, contentDescription = null, tint = FindMuted)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            if (currentPageUrl.isNullOrBlank()) {
+                                                onShowMessage("当前为主页，无可分享链接")
+                                            } else {
+                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_SUBJECT, activeTab?.title.orEmpty())
+                                                    putExtra(Intent.EXTRA_TEXT, currentPageUrl)
+                                                }
+                                                context.startActivity(Intent.createChooser(sendIntent, "分享网页"))
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("历史记录", fontSize = 15.sp, color = HeaderInk) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.History, contentDescription = null, tint = FindMuted)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            showHistorySheet = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("复制链接", fontSize = 15.sp, color = HeaderInk) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = FindMuted)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            if (currentPageUrl.isNullOrBlank()) {
+                                                onShowMessage("当前为主页，暂无网页链接")
+                                            } else {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cm?.setPrimaryClip(ClipData.newPlainText("url", currentPageUrl))
+                                                onShowMessage("已复制链接")
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("书签列表", fontSize = 15.sp, color = HeaderInk) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.BookmarkBorder, contentDescription = null, tint = FindMuted)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            showBookmarksSheet = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (isCurrentBookmarked) "已添加书签" else "添加书签",
+                                                fontSize = 15.sp,
+                                                color = if (isCurrentBookmarked) FindBlue else HeaderInk
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isCurrentBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkAdd,
+                                                contentDescription = null,
+                                                tint = if (isCurrentBookmarked) FindBlue else FindMuted
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            if (isCurrentBookmarked && currentPageUrl != null) {
+                                                browserDataStore.removeBookmarkByUrl(currentPageUrl)
+                                                onShowMessage("已移除书签")
+                                            } else {
+                                                addBookmarkPresetTitle = activeTab?.takeIf { !it.isHomePage }?.title.orEmpty()
+                                                addBookmarkPresetUrl = currentPageUrl.orEmpty()
+                                                showAddBookmarkDialog = true
+                                            }
+                                        }
+                                    )
+                                    HorizontalDivider(color = FindBorder.copy(alpha = 0.6f))
+                                    DropdownMenuItem(
+                                        text = { Text("电脑版网页", fontSize = 15.sp, color = HeaderInk) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Outlined.DesktopWindows,
+                                                contentDescription = null,
+                                                tint = if (isDesktopMode) FindBlue else FindMuted
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Checkbox(
+                                                checked = isDesktopMode,
+                                                onCheckedChange = null
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            val enabled = tabManager.toggleDesktopMode()
+                                            onShowMessage(if (enabled) "已切换为电脑版网页" else "已切换为移动版网页")
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
+                }
 
-                    // Active WebView container
+                // Body content: Home page or active WebView
+                if (activeTab == null || activeTab.isHomePage) {
+                    BrowserHomePage(
+                        modifier = Modifier.weight(1f),
+                        onNavigate = { target ->
+                            focusManager.clearFocus()
+                            tabManager.navigateActiveTab(target)
+                        }
+                    )
+                } else {
                     val currentId = tabManager.activeTabId.value
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         key(currentId) {
@@ -450,7 +704,7 @@ fun BrowserScreen(
             if (!extUrl.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF0F172A),
+                    color = HeaderInk,
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -481,17 +735,67 @@ fun BrowserScreen(
             }
         }
     }
+
+    if (showHistorySheet) {
+        BrowserHistorySheet(
+            history = historyEntries,
+            onSelectUrl = { targetUrl ->
+                showHistorySheet = false
+                focusManager.clearFocus()
+                tabManager.navigateActiveTab(targetUrl)
+            },
+            onDeleteItem = { url -> browserDataStore.deleteHistory(url) },
+            onClearAll = {
+                browserDataStore.clearHistory()
+                onShowMessage("已清空浏览历史")
+            },
+            onDismiss = { showHistorySheet = false }
+        )
+    }
+
+    if (showBookmarksSheet) {
+        BrowserBookmarksSheet(
+            bookmarks = bookmarkEntries,
+            onSelectUrl = { targetUrl ->
+                showBookmarksSheet = false
+                focusManager.clearFocus()
+                tabManager.navigateActiveTab(targetUrl)
+            },
+            onAddClick = {
+                showBookmarksSheet = false
+                addBookmarkPresetTitle = activeTab?.takeIf { !it.isHomePage }?.title.orEmpty()
+                addBookmarkPresetUrl = currentPageUrl.orEmpty()
+                showAddBookmarkDialog = true
+            },
+            onDeleteBookmark = { id -> browserDataStore.removeBookmark(id) },
+            onDismiss = { showBookmarksSheet = false }
+        )
+    }
+
+    if (showAddBookmarkDialog) {
+        AddBookmarkDialog(
+            initialTitle = addBookmarkPresetTitle,
+            initialUrl = addBookmarkPresetUrl,
+            onDismiss = { showAddBookmarkDialog = false },
+            onConfirm = { title, url ->
+                browserDataStore.addBookmark(title, url)
+                showAddBookmarkDialog = false
+                onShowMessage("已添加到书签")
+            }
+        )
+    }
 }
 
 @Composable
 private fun BrowserHomePage(
+    modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = modifier
+            .fillMaxWidth()
             .background(Color(0xFFF8FAFC))
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -501,7 +805,7 @@ private fun BrowserHomePage(
             text = "拾光",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF0F172A)
+            color = HeaderInk
         )
 
         Spacer(modifier = Modifier.height(24.dp))

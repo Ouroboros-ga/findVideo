@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.findvideo.app.data.model.DownloadRecordMatcher
 import com.findvideo.app.data.model.MediaItemDto
 import com.findvideo.app.data.model.PlatformType
 import com.findvideo.app.data.model.XMediaEntry
@@ -178,17 +179,25 @@ private fun MainRootScreen(
         if (media.size == 1 && media[0].kind == "image") {
             val single = media[0]
             val filename = FilenameGenerator.buildFilename(stem, single.ext)
-            app.downloadManager.enqueue(
-                url = single.url,
-                platform = PlatformType.X,
-                mediaType = "image",
-                mimeType = "image/${if (single.ext == "jpg") "jpeg" else single.ext}",
-                filename = filename,
-                thumbnailUrl = single.thumbnailUrl.ifBlank { single.url },
-                referer = "https://x.com/",
-                useWebViewCookie = true
-            )
-            showToast("已加入下载：$filename")
+            val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.X, single)
+            val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, single.url, sourceKey)
+            scope.launch {
+                val size = app.apiClient.fetchContentLength(single.url)
+                activeSheet = ActiveBrowserSheet.MultiSelect(
+                    platform = PlatformType.X,
+                    referer = "https://x.com/",
+                    items = listOf(
+                        SelectableXItem(
+                            entry = single,
+                            filename = filename,
+                            selected = !downloaded,
+                            sizeBytes = size,
+                            isDownloaded = downloaded,
+                            sourceKey = sourceKey
+                        )
+                    )
+                )
+            }
             return
         }
 
@@ -227,11 +236,15 @@ private fun MainRootScreen(
                     )
                     val targetUrl = entry.variants.firstOrNull()?.url ?: entry.url
                     val size = app.apiClient.fetchContentLength(targetUrl)
+                    val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.X, entry)
+                    val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, targetUrl, sourceKey)
                     SelectableXItem(
                         entry = entry,
                         filename = file,
-                        selected = true,
-                        sizeBytes = size
+                        selected = !downloaded,
+                        sizeBytes = size,
+                        isDownloaded = downloaded,
+                        sourceKey = sourceKey
                     )
                 }
             }.awaitAll()
@@ -278,23 +291,32 @@ private fun MainRootScreen(
                         if (result.entries.size == 1) {
                             val single = result.entries.first()
                             val filename = FilenameGenerator.buildFilename(stem, single.ext)
-                            app.downloadManager.enqueue(
-                                url = single.url,
+                            val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.BILIBILI, single)
+                            val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, single.url, sourceKey)
+                            activeSheet = ActiveBrowserSheet.MultiSelect(
                                 platform = PlatformType.BILIBILI,
-                                mediaType = "image",
-                                mimeType = "image/${if (single.ext == "jpg") "jpeg" else single.ext}",
-                                filename = filename,
-                                thumbnailUrl = single.thumbnailUrl,
                                 referer = result.referer,
-                                useWebViewCookie = true
+                                items = listOf(
+                                    SelectableXItem(
+                                        entry = single,
+                                        filename = filename,
+                                        selected = !downloaded,
+                                        isDownloaded = downloaded,
+                                        sourceKey = sourceKey
+                                    )
+                                )
                             )
-                            showToast("已加入下载：$filename")
                         } else {
                             val selectable = result.entries.mapIndexed { idx, entry ->
+                                val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.BILIBILI, entry)
+                                val targetUrl = entry.variants.firstOrNull()?.url ?: entry.url
+                                val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, targetUrl, sourceKey)
                                 SelectableXItem(
                                     entry = entry,
                                     filename = FilenameGenerator.buildFilename(stem, entry.ext, index = idx + 1),
-                                    selected = true
+                                    selected = !downloaded,
+                                    isDownloaded = downloaded,
+                                    sourceKey = sourceKey
                                 )
                             }
                             activeSheet = ActiveBrowserSheet.MultiSelect(
@@ -319,6 +341,9 @@ private fun MainRootScreen(
             },
             onBiliDownloadClicked = { pageUrl ->
                 handleBiliDownloadClick(pageUrl)
+            },
+            onPageVisited = { visitedUrl, visitedTitle ->
+                app.browserDataStore.recordVisit(visitedUrl, visitedTitle)
             }
         )
     }
@@ -421,6 +446,7 @@ private fun MainRootScreen(
                 0 -> BrowserScreen(
                     tabManager = tabManager,
                     drawerState = browserDrawerState,
+                    browserDataStore = app.browserDataStore,
                     hasBiliCookie = app.biliClient.hasLoggedInSession(),
                     hasBackendUrl = configState.activeBaseUrl.isNotBlank(),
                     onSyncBiliCookieToBackend = {
@@ -434,7 +460,8 @@ private fun MainRootScreen(
                     onSendExternalUrlToParser = { extUrl ->
                         pendingParserText = extUrl
                         selectedTab = 1
-                    }
+                    },
+                    onShowMessage = ::showToast
                 )
                 1 -> ParserScreen(
                     pendingSharedText = pendingParserText,
@@ -445,6 +472,7 @@ private fun MainRootScreen(
                     settingsStore = app.settingsStore,
                     apiClient = app.apiClient,
                     downloadManager = app.downloadManager,
+                    completedTasks = completedTasks,
                     onShowMessage = ::showToast,
                     onOpenImagePreview = { images, idx, onDownload ->
                         activeImagePreview = ActiveImagePreview(images, idx, onDownload)
@@ -483,9 +511,14 @@ private fun MainRootScreen(
                 durationMillis = sheet.durationMillis,
                 defaultFilename = sheet.filename,
                 variants = sheet.variants,
+                isVariantDownloaded = { variant ->
+                    val key = DownloadRecordMatcher.videoVariantKey(sheet.platform, sheet.referer, variant)
+                    DownloadRecordMatcher.isDownloaded(completedTasks, variant.url, key)
+                },
                 onDismiss = { activeSheet = null },
                 onDownload = { chosenVariant, finalName ->
                     activeSheet = null
+                    val key = DownloadRecordMatcher.videoVariantKey(sheet.platform, sheet.referer, chosenVariant)
                     app.downloadManager.enqueue(
                         url = chosenVariant.url,
                         platform = sheet.platform,
@@ -495,6 +528,7 @@ private fun MainRootScreen(
                         thumbnailUrl = sheet.thumbnailUrl,
                         referer = sheet.referer,
                         audioUrl = chosenVariant.audioUrl,
+                        sourceKey = key,
                         useWebViewCookie = true
                     )
                     showToast("已开始下载：$finalName")
@@ -519,6 +553,7 @@ private fun MainRootScreen(
                             filename = item.filename,
                             thumbnailUrl = item.entry.thumbnailUrl.ifBlank { item.entry.url },
                             referer = sheet.referer,
+                            sourceKey = item.sourceKey,
                             useWebViewCookie = true
                         )
                     }

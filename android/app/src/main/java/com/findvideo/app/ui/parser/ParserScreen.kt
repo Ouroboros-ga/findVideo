@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Settings
@@ -70,6 +71,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.findvideo.app.data.download.DownloadManager
+import com.findvideo.app.data.local.DownloadEntity
+import com.findvideo.app.data.model.DownloadRecordMatcher
 import com.findvideo.app.data.model.MediaItemDto
 import com.findvideo.app.data.model.ParseResultDto
 import com.findvideo.app.data.model.PlatformDetector
@@ -92,6 +95,7 @@ fun ParserScreen(
     settingsStore: SettingsStore,
     apiClient: BackendApiClient,
     downloadManager: DownloadManager,
+    completedTasks: List<DownloadEntity> = emptyList(),
     onShowMessage: (String) -> Unit,
     onOpenImagePreview: (images: List<MediaItemDto>, initialIndex: Int, onDownload: (MediaItemDto) -> Unit) -> Unit
 ) {
@@ -177,6 +181,7 @@ fun ParserScreen(
             else -> "image/jpeg"
         }
         val cleanName = FilenameGenerator.deduplicate(overrideName ?: dto.filename) { false }
+        val key = DownloadRecordMatcher.parserItemKey(platform, parseResult?.sourceUrl.orEmpty(), dto)
         downloadManager.enqueue(
             url = fullUrl,
             platform = platform,
@@ -184,6 +189,7 @@ fun ParserScreen(
             mimeType = mime,
             filename = cleanName,
             thumbnailUrl = "$base${dto.previewUrl}",
+            sourceKey = key,
             useBackendCookie = true
         )
     }
@@ -369,6 +375,12 @@ fun ParserScreen(
                     if (result.audios.isNotEmpty()) {
                         result.audios.forEach { audio ->
                             val checked = selectedTokens[audio.token] == true
+                            val audioFullUrl = if (audio.downloadUrl.startsWith("http")) audio.downloadUrl else "$base${audio.downloadUrl}"
+                            val audioDownloaded = DownloadRecordMatcher.isDownloaded(
+                                completedTasks,
+                                audioFullUrl,
+                                DownloadRecordMatcher.parserItemKey(platform, result.sourceUrl, audio)
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -382,7 +394,20 @@ fun ParserScreen(
                                 Checkbox(checked = checked, onCheckedChange = { selectedTokens[audio.token] = it })
                                 Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = FindTeal)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(audio.label, fontWeight = FontWeight.Medium)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(audio.label, fontWeight = FontWeight.Medium)
+                                        if (audioDownloaded) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DoneAll,
+                                                contentDescription = "已下载",
+                                                tint = FindBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                     Text(audio.filename, style = MaterialTheme.typography.bodySmall, color = FindMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 TextButton(onClick = {
@@ -399,6 +424,12 @@ fun ParserScreen(
                     if (result.videos.isNotEmpty()) {
                         result.videos.forEach { video ->
                             val checked = selectedTokens[video.token] == true
+                            val videoFullUrl = if (video.downloadUrl.startsWith("http")) video.downloadUrl else "$base${video.downloadUrl}"
+                            val videoDownloaded = DownloadRecordMatcher.isDownloaded(
+                                completedTasks,
+                                videoFullUrl,
+                                DownloadRecordMatcher.parserItemKey(platform, result.sourceUrl, video)
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -411,7 +442,20 @@ fun ParserScreen(
                             ) {
                                 Checkbox(checked = checked, onCheckedChange = { selectedTokens[video.token] = it })
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(video.label, fontWeight = FontWeight.Medium)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(video.label, fontWeight = FontWeight.Medium)
+                                        if (videoDownloaded) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DoneAll,
+                                                contentDescription = "已下载",
+                                                tint = FindBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         listOfNotNull(video.filename, video.sizeHint).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
@@ -440,6 +484,12 @@ fun ParserScreen(
                                 ) {
                                     pair.forEach { (idx, img) ->
                                         val checked = selectedTokens[img.token] == true
+                                        val imgFullUrl = if (img.downloadUrl.startsWith("http")) img.downloadUrl else "$base${img.downloadUrl}"
+                                        val imgDownloaded = DownloadRecordMatcher.isDownloaded(
+                                            completedTasks,
+                                            imgFullUrl,
+                                            DownloadRecordMatcher.parserItemKey(platform, result.sourceUrl, img)
+                                        )
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -524,6 +574,24 @@ fun ParserScreen(
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.SemiBold,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (imgDownloaded) {
+                                                Surface(
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(7.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.DoneAll,
+                                                        contentDescription = "已下载",
+                                                        tint = FindBlue,
+                                                        modifier = Modifier
+                                                            .padding(horizontal = 5.dp, vertical = 3.dp)
+                                                            .size(15.dp)
                                                     )
                                                 }
                                             }

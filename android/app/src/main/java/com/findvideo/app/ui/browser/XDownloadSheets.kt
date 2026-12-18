@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
@@ -74,10 +76,13 @@ fun VideoQualityBottomSheet(
     durationMillis: Long,
     defaultFilename: String,
     variants: List<XVideoVariant>,
+    isVariantDownloaded: (XVideoVariant) -> Boolean = { false },
     onDismiss: () -> Unit,
     onDownload: (variant: XVideoVariant, filename: String) -> Unit
 ) {
-    var selectedIdx by remember { mutableStateOf(0) }
+    var selectedIdx by remember(variants) {
+        mutableStateOf(variants.indexOfFirst { !isVariantDownloaded(it) }.takeIf { it >= 0 } ?: 0)
+    }
     var filename by remember { mutableStateOf(defaultFilename) }
     var showRenameDialog by remember { mutableStateOf(false) }
 
@@ -153,6 +158,7 @@ fun VideoQualityBottomSheet(
             ) {
                 variants.forEachIndexed { idx, variant ->
                     val selected = idx == selectedIdx
+                    val downloaded = isVariantDownloaded(variant)
                     Box(modifier = Modifier.padding(top = 6.dp)) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -163,24 +169,35 @@ fun VideoQualityBottomSheet(
                             ),
                             modifier = Modifier
                                 .width(106.dp)
+                                .defaultMinSize(minHeight = 76.dp)
                                 .clickable { selectedIdx = idx }
                         ) {
                             Column(
                                 modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
                                     text = variant.label,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Text(
-                                    text = variant.sizeBytes?.let { FilenameGenerator.formatBytes(it) }
-                                        ?: if (variant.bitrate > 0) "${variant.bitrate / 1000} kbps" else "MP4",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = FindMuted
-                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                if (downloaded) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DoneAll,
+                                        contentDescription = "已下载",
+                                        tint = FindBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = variant.sizeBytes?.let { FilenameGenerator.formatBytes(it) }
+                                            ?: if (variant.bitrate > 0) "${variant.bitrate / 1000} kbps" else "MP4",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = FindMuted
+                                    )
+                                }
                             }
                         }
                         if (selected) {
@@ -238,7 +255,9 @@ data class SelectableXItem(
     val entry: XMediaEntry,
     val filename: String,
     val selected: Boolean = true,
-    val sizeBytes: Long? = null
+    val sizeBytes: Long? = null,
+    val isDownloaded: Boolean = false,
+    val sourceKey: String? = null
 )
 
 /**
@@ -251,9 +270,10 @@ fun MultiMediaSelectBottomSheet(
     onDismiss: () -> Unit,
     onDownloadSelected: (List<SelectableXItem>) -> Unit
 ) {
-    val items = remember { mutableStateListOf<SelectableXItem>().apply { addAll(initialItems) } }
+    val items = remember(initialItems) { mutableStateListOf<SelectableXItem>().apply { addAll(initialItems) } }
     var renameIndex by remember { mutableStateOf<Int?>(null) }
 
+    val singleMode = items.size == 1
     val allSelected = items.isNotEmpty() && items.all { it.selected }
 
     ModalBottomSheet(
@@ -266,24 +286,28 @@ fun MultiMediaSelectBottomSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 6.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("选择", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                TextButton(
-                    onClick = {
-                        val target = !allSelected
-                        for (i in items.indices) {
-                            items[i] = items[i].copy(selected = target)
-                        }
-                    }
+            if (!singleMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(if (allSelected) "取消全选" else "全选", color = FindBlue, fontWeight = FontWeight.SemiBold)
+                    Text("选择", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(
+                        onClick = {
+                            val target = !allSelected
+                            for (i in items.indices) {
+                                items[i] = items[i].copy(selected = target)
+                            }
+                        }
+                    ) {
+                        Text(if (allSelected) "取消全选" else "全选", color = FindBlue, fontWeight = FontWeight.SemiBold)
+                    }
                 }
+            } else {
+                Spacer(modifier = Modifier.height(4.dp))
             }
 
             LazyColumn(
@@ -302,12 +326,29 @@ fun MultiMediaSelectBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Checkbox(
-                            checked = item.selected,
-                            onCheckedChange = { checked ->
-                                items[idx] = item.copy(selected = checked)
+                        if (item.isDownloaded && !item.selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { items[idx] = item.copy(selected = true) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DoneAll,
+                                    contentDescription = "已下载，点击重新选中",
+                                    tint = FindBlue,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
-                        )
+                        } else {
+                            Checkbox(
+                                checked = item.selected,
+                                onCheckedChange = { checked ->
+                                    items[idx] = item.copy(selected = checked)
+                                }
+                            )
+                        }
                         AsyncImage(
                             model = item.entry.thumbnailUrl.ifBlank { item.entry.url },
                             contentDescription = null,
@@ -335,7 +376,7 @@ fun MultiMediaSelectBottomSheet(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (item.entry.kind == "image") Icons.Outlined.Image else Icons.Outlined.Movie,
@@ -349,6 +390,14 @@ fun MultiMediaSelectBottomSheet(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = FindMuted
                                     )
+                                    if (item.isDownloaded) {
+                                        Text(
+                                            text = "已下载",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = FindBlue,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -371,6 +420,7 @@ fun MultiMediaSelectBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = FindBorder)
+            val selectedCount = items.count { it.selected }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -380,10 +430,10 @@ fun MultiMediaSelectBottomSheet(
                 SheetActionItem(icon = Icons.Outlined.Close, label = "关闭", onClick = onDismiss)
                 SheetActionItem(
                     icon = Icons.Outlined.Download,
-                    label = "下载 (${items.count { it.selected }})",
+                    label = if (singleMode || selectedCount == 0) "下载" else "下载 ($selectedCount)",
                     tint = FindBlue,
                     onClick = {
-                        val chosen = items.filter { it.selected }
+                        val chosen = if (singleMode) items.toList() else items.filter { it.selected }
                         if (chosen.isNotEmpty()) onDownloadSelected(chosen)
                     }
                 )

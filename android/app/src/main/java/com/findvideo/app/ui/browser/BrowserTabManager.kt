@@ -35,7 +35,8 @@ data class BrowserTab(
     val title: String = "主页",
     val url: String = URL_HOME,
     val canGoBack: Boolean = false,
-    val canGoForward: Boolean = false
+    val canGoForward: Boolean = false,
+    val desktopModeOverride: Boolean? = null
 ) {
     val isHomePage: Boolean
         get() = url == URL_HOME
@@ -45,6 +46,9 @@ data class BrowserTab(
 
     val isBilibili: Boolean
         get() = !isHomePage && PlatformDetector.isBilibiliDomain(url)
+
+    val isDesktopMode: Boolean
+        get() = desktopModeOverride ?: isBilibili
 
     companion object {
         const val URL_HOME = "about:home"
@@ -56,9 +60,13 @@ data class BrowserTab(
 class BrowserTabManager(
     private val context: Context,
     private val onTweetClicked: (XTweetBundle) -> Unit,
-    private val onBiliDownloadClicked: (String) -> Unit
+    private val onBiliDownloadClicked: (String) -> Unit,
+    private val onPageVisited: (url: String, title: String) -> Unit = { _, _ -> }
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val desktopUaShimScript: String by lazy {
+        context.assets.open("desktop_ua_shim.js").bufferedReader().use { it.readText() }
+    }
     private val xInterceptorScript: String by lazy {
         context.assets.open("x_interceptor.js").bufferedReader().use { it.readText() }
     }
@@ -91,7 +99,8 @@ class BrowserTabManager(
     }
 
     fun createNewTab(initialUrl: String = BrowserTab.URL_HOME) {
-        val normalized = rewriteBiliMobileUrl(initialUrl)
+        val desktopDefault = PlatformDetector.isBilibiliDomain(initialUrl)
+        val normalized = rewriteUrlForDesktopMode(initialUrl, desktopDefault)
         val defaultTitle = when {
             normalized == BrowserTab.URL_HOME -> "主页"
             PlatformDetector.isBilibiliDomain(normalized) -> "哔哩哔哩"
@@ -112,7 +121,8 @@ class BrowserTabManager(
     fun navigateActiveTab(rawInput: String) {
         val targetUrl = normalizeNavigationInput(rawInput) ?: return
         val tab = activeTab() ?: return
-        val finalUrl = rewriteBiliMobileUrl(targetUrl)
+        val desktopEnabled = tab.desktopModeOverride ?: PlatformDetector.isBilibiliDomain(targetUrl)
+        val finalUrl = rewriteUrlForDesktopMode(targetUrl, desktopEnabled)
 
         showAddressBar.value = true
         updateTabMeta(tab.id, title = Uri.parse(finalUrl).host ?: finalUrl, url = finalUrl, wv = webViews[tab.id])
@@ -122,6 +132,41 @@ class BrowserTabManager(
             applyUserAgentForUrl(tab.id, existingWv, finalUrl)
             existingWv.loadUrl(finalUrl)
         }
+    }
+
+    fun navigateActiveTabToHome() {
+        val tab = activeTab() ?: return
+        val idx = tabs.indexOfFirst { it.id == tab.id }
+        if (idx == -1) return
+        webViews.remove(tab.id)?.destroy()
+        mobileUserAgents.remove(tab.id)
+        tabs[idx] = tab.copy(
+            title = "主页",
+            url = BrowserTab.URL_HOME,
+            canGoBack = false,
+            canGoForward = false
+        )
+        showAddressBar.value = true
+        externalUrlBanner.value = null
+    }
+
+    fun toggleDesktopMode(): Boolean {
+        val tab = activeTab() ?: return false
+        val idx = tabs.indexOfFirst { it.id == tab.id }
+        if (idx == -1) return false
+
+        val newDesktop = !tab.isDesktopMode
+        val updated = tab.copy(desktopModeOverride = newDesktop)
+        tabs[idx] = updated
+
+        val wv = webViews[tab.id]
+        if (!updated.isHomePage && wv != null) {
+            applyUserAgentForUrl(tab.id, wv, updated.url)
+            val targetUrl = rewriteUrlForDesktopMode(wv.url ?: updated.url, newDesktop)
+            showAddressBar.value = true
+            wv.loadUrl(targetUrl)
+        }
+        return newDesktop
     }
 
     fun selectTab(tabId: String) {
@@ -229,19 +274,25 @@ class BrowserTabManager(
         val mobileUa = mobileUserAgents.getOrPut(tabId) {
             settings.userAgentString.replace("; wv)", ")")
         }
-        val targetUa = if (PlatformDetector.isBilibiliDomain(url)) DESKTOP_PC_UA else mobileUa
+        val tab = tabs.firstOrNull { it.id == tabId }
+        val desktop = tab?.desktopModeOverride ?: PlatformDetector.isBilibiliDomain(url)
+        val targetUa = if (desktop) DESKTOP_PC_UA else mobileUa
         if (settings.userAgentString != targetUa) {
             settings.userAgentString = targetUa
         }
     }
 
-    private fun rewriteBiliMobileUrl(url: String): String {
+    private fun rewriteUrlForDesktopMode(url: String, desktopEnabled: Boolean): String {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
         val host = uri.host?.lowercase().orEmpty()
-        return if (host == "m.bilibili.com") {
-            uri.buildUpon().authority("www.bilibili.com").build().toString()
-        } else {
-            url
+        return when {
+            desktopEnabled && host == "m.bilibili.com" ->
+                uri.buildUpon().authority("www.bilibili.com").build().toString()
+            desktopEnabled && host == "m.youtube.com" ->
+                uri.buildUpon().authority("www.youtube.com").build().toString()
+            desktopEnabled && host == "mobile.x.com" ->
+                uri.buildUpon().authority("x.com").build().toString()
+            else -> url
         }
     }
 
@@ -313,6 +364,11 @@ class BrowserTabManager(
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(
                 wv,
+                desktopUaShimScript,
+                setOf("*")
+            )
+            WebViewCompat.addDocumentStartJavaScript(
+                wv,
                 xInterceptorScript,
                 setOf("https://x.com", "https://mobile.x.com", "https://twitter.com")
             )
@@ -337,7 +393,9 @@ class BrowserTabManager(
                     return true
                 }
                 val rawUrl = uri.toString()
-                val rewritten = rewriteBiliMobileUrl(rawUrl)
+                val tab = tabs.firstOrNull { it.id == tabId }
+                val desktop = tab?.desktopModeOverride ?: PlatformDetector.isBilibiliDomain(rawUrl)
+                val rewritten = rewriteUrlForDesktopMode(rawUrl, desktop)
                 if (rewritten != rawUrl) {
                     applyUserAgentForUrl(tabId, view, rewritten)
                     view.loadUrl(rewritten)
@@ -355,7 +413,11 @@ class BrowserTabManager(
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
                 updateTabMeta(tabId, title = view.title, url = url, wv = view)
+                if (!url.isNullOrBlank() && (url.startsWith("http://", true) || url.startsWith("https://", true))) {
+                    onPageVisited(url, view.title.orEmpty())
+                }
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    view.evaluateJavascript(desktopUaShimScript, null)
                     if (PlatformDetector.isBilibiliDomain(url)) {
                         view.evaluateJavascript(biliInterceptorScript, null)
                     } else if (PlatformDetector.isXDomain(url)) {

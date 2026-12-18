@@ -2,49 +2,51 @@
   if (window.__fvBiliInterceptorInstalled) return;
   window.__fvBiliInterceptorInstalled = true;
 
-  // Spoof Windows Desktop Chrome navigator fingerprint on Bilibili so it serves full PC layout & high-quality streams
-  try {
-    Object.defineProperty(navigator, "platform", {
-      get: function () { return "Win32"; },
-      configurable: true
-    });
-  } catch (e) {}
-  try {
-    Object.defineProperty(navigator, "maxTouchPoints", {
-      get: function () { return 0; },
-      configurable: true
-    });
-  } catch (e) {}
-  try {
-    var uaDataShim = {
-      brands: [
-        { brand: "Chromium", version: "134" },
-        { brand: "Google Chrome", version: "134" },
-        { brand: "Not:A-Brand", version: "24" }
-      ],
-      mobile: false,
-      platform: "Windows",
-      getHighEntropyValues: function () {
-        return Promise.resolve({
-          platform: "Windows",
-          platformVersion: "15.0.0",
-          architecture: "x86",
-          bitness: "64",
-          model: "",
-          mobile: false,
-          uaFullVersion: "134.0.0.0",
-          fullVersionList: [
-            { brand: "Chromium", version: "134.0.0.0" },
-            { brand: "Google Chrome", version: "134.0.0.0" }
-          ]
-        });
-      }
-    };
-    Object.defineProperty(navigator, "userAgentData", {
-      get: function () { return uaDataShim; },
-      configurable: true
-    });
-  } catch (e) {}
+  // Spoof Windows Desktop Chrome navigator fingerprint when Desktop UA is active
+  if (/Windows NT/i.test(navigator.userAgent || "")) {
+    try {
+      Object.defineProperty(navigator, "platform", {
+        get: function () { return "Win32"; },
+        configurable: true
+      });
+    } catch (e) {}
+    try {
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        get: function () { return 0; },
+        configurable: true
+      });
+    } catch (e) {}
+    try {
+      var uaDataShim = {
+        brands: [
+          { brand: "Chromium", version: "134" },
+          { brand: "Google Chrome", version: "134" },
+          { brand: "Not:A-Brand", version: "24" }
+        ],
+        mobile: false,
+        platform: "Windows",
+        getHighEntropyValues: function () {
+          return Promise.resolve({
+            platform: "Windows",
+            platformVersion: "15.0.0",
+            architecture: "x86",
+            bitness: "64",
+            model: "",
+            mobile: false,
+            uaFullVersion: "134.0.0.0",
+            fullVersionList: [
+              { brand: "Chromium", version: "134.0.0.0" },
+              { brand: "Google Chrome", version: "134.0.0.0" }
+            ]
+          });
+        }
+      };
+      Object.defineProperty(navigator, "userAgentData", {
+        get: function () { return uaDataShim; },
+        configurable: true
+      });
+    } catch (e) {}
+  }
 
   var FAB_ID = "fv-bili-dl-fab";
   var MEDIA_PATH_RE = /^\/(?:video\/(?:BV[0-9A-Za-z]+|av\d+)|bangumi\/play\/(?:ep|ss)\d+|opus\/\d+|dynamic\/\d+)/i;

@@ -30,6 +30,7 @@ data class DownloadEntity(
     val isUnread: Boolean = true,
     val referer: String? = null,
     val audioUrl: String? = null,
+    val sourceKey: String? = null,
     val useBackendCookie: Boolean = false,
     val useWebViewCookie: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()

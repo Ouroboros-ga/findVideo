@@ -41,6 +41,7 @@ class DownloadManager(
         thumbnailUrl: String? = null,
         referer: String? = null,
         audioUrl: String? = null,
+        sourceKey: String? = null,
         useBackendCookie: Boolean = false,
         useWebViewCookie: Boolean = false
     ) {
@@ -56,6 +57,7 @@ class DownloadManager(
                     status = DownloadStatus.QUEUED,
                     referer = referer,
                     audioUrl = audioUrl,
+                    sourceKey = sourceKey,
                     useBackendCookie = useBackendCookie,
                     useWebViewCookie = useWebViewCookie
                 )
