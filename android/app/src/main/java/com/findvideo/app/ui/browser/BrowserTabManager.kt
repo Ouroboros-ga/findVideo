@@ -370,7 +370,13 @@ class BrowserTabManager(
             WebViewCompat.addDocumentStartJavaScript(
                 wv,
                 xInterceptorScript,
-                setOf("https://x.com", "https://mobile.x.com", "https://twitter.com")
+                setOf(
+                    "https://x.com",
+                    "https://m.x.com",
+                    "https://mobile.x.com",
+                    "https://twitter.com",
+                    "https://mobile.twitter.com"
+                )
             )
             WebViewCompat.addDocumentStartJavaScript(
                 wv,
