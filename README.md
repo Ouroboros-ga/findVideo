@@ -1,38 +1,105 @@
 # 拾光 · FindVideo
 
-个人自用的无广告多平台媒体解析与下载系统，包含 **5 平台 Python Web 工作台** 与 **Android 混合双模 APK**。
+FindVideo 是一个可自托管的媒体解析工具。把作品链接粘贴到 Web 工作台，就能预览媒体、选择清晰度，或将多张图片打包成 ZIP。Android 客户端还提供内置浏览器、下载队列和按平台分类的本地文件管理。
 
-## 支持平台与架构模式
+[启动 Web 工作台](#启动-web-工作台) · [使用 Android 客户端](#使用-android-客户端) · [开发与测试](#开发与测试)
 
-| 平台 | Web 工作台（FastAPI + 开源库） | Android 拾光 APK |
-| :--- | :--- | :--- |
-| **X (Twitter)** | FxTwitter API + `yt-dlp`（原图 `:orig`、多清晰度视频、引用推文） | **内置 X 浏览器本地直采**（登录自己账号直接刷，点推文右下角即下，无需后端开机） |
-| **YouTube** | `yt-dlp` + FFmpeg（1080P/4K MP4 混流、Shorts、M4A 音频、高清封面） | 对接 FindVideo 后端（剪贴板识别 / 系统分享直达） |
-| **哔哩哔哩 (B站)** | `yt-dlp` DASH 合并 + 图文/Opus 动态原图 + `b23.tv` 短链 | 对接 FindVideo 后端 |
-| **抖音** | 无水印视频（`/play/`）、**图文+BGM 自动拆解为多张原图 + 独立音频**、LivePhoto | 对接 FindVideo 后端，原文件直接存盘无需解压 |
-| **小红书** | 无水印图集、视频原片、**实况 LivePhoto（原图 + 动图 MP4）**、`xsec_token` 保留 | 对接 FindVideo 后端 |
+## 支持的平台
 
-## 存储与隐私特性（Android APK）
-- **平铺分夹**：`Download/FindVideo/{X, YouTube, Bilibili, 抖音, 小红书}/`，不创建作品子文件夹。
-- **默认不进系统相册**：自动在 `Download/FindVideo/` 创建 `.nomedia`；需要分享时可在「已下载」单条点 `⋮ → 导出到系统相册`。
-- **智能文件名清洗**：自动剥离 `t.co` 短链与非法字符，避免随机 hash 命名；多图自动编号 `_01`、`_02`，独立 BGM 命名 `_BGM`。
-- **局域网 / 公网双模切换**：支持家里电脑 `http://192.168.x.x:8000` 与公网 VPS `https://...` 随时切换。
+| 平台 | Web 工作台 | Android 使用方式 |
+| --- | --- | --- |
+| X（Twitter） | 图片、视频、引用帖 | 在内置浏览器中直接处理 |
+| 哔哩哔哩 | 视频、短链接、动态和 Opus 图文 | 在内置浏览器中处理视频，也可连接后端解析链接 |
+| YouTube | 视频、Shorts、音频和封面 | 连接后端 |
+| 抖音 | 视频、图集和实况照片 | 连接后端 |
+| 小红书 | 视频、图文笔记、实况照片的静态图和 MP4 片段 | 连接后端 |
 
-## 快速启动 Web 后端（Windows）
-确保已安装 `uv` 与 `ffmpeg`：
-```powershell
-uv sync --python 3.12
-.\start.ps1
+实际可用的格式与清晰度取决于原作品和平台返回的内容。请仅保存自己拥有或已获授权的媒体，遵守来源平台的使用规则。
+
+## 启动 Web 工作台
+
+### 本地运行
+
+准备 Git、uv 和 FFmpeg。后端支持 Python 3.12 和 3.13，下面与[后端 CI](./.github/workflows/ci-backend.yml) 一样使用 3.12。
+
+```bash
+git clone https://github.com/Ouroboros-ga/findVideo.git
+cd findVideo
+uv sync --frozen --python 3.12
 ```
-访问 `http://127.0.0.1:8000`，默认密码 `findvideo2026`（可在 `.env` 修改 `APP_PASSWORD`）。
 
-运行后端测试：
-```powershell
+在仓库根目录将 [.env.example](./.env.example) 复制为 `.env`。首次配置可在 PowerShell 中运行 `Copy-Item .env.example .env`，在 macOS 或 Linux 中运行 `cp .env.example .env`。已有配置时直接编辑原文件。
+
+**启动前先将 `APP_PASSWORD` 改为自己的访问密码。** 请勿沿用示例密码或公开 `.env` 与 `data/`。以下命令仅在本机监听。
+
+```bash
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+1. 打开 [工作台](http://127.0.0.1:8000/)，输入刚设置的访问密码。
+2. 粘贴有权保存的作品链接，点击「开始解析」。
+3. 预览结果，选择所需格式。多张图片可勾选后点击「打包下载选中 (ZIP)」。
+
+Windows 也可以使用 [start.ps1](./start.ps1)。脚本从 PowerShell 环境变量读取 `HOST` 和 `PORT`，默认监听所有网络接口。本机使用时先运行 `$env:HOST = "127.0.0.1"`，再运行 `.\start.ps1`。
+
+### 使用 Docker Compose
+
+仓库提供的 [Dockerfile](./Dockerfile) 已包含 FFmpeg。先按上面的步骤准备 `.env` 并更改密码，再从仓库根目录启动。
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+[Compose 配置](./docker-compose.yml) 将宿主机的 `./data` 挂载到容器的 `/app/data`，并发布 `8000:8000` 端口。若只在本机使用，请在启动前把端口映射改为 `127.0.0.1:8000:8000`。停止服务可运行 `docker compose down`。
+
+## 使用 Android 客户端
+
+### 获取 APK
+
+打开 [Build Android APK](https://github.com/Ouroboros-ga/findVideo/actions/workflows/build-apk.yml)，选择一次成功的构建，在 **Artifacts** 中下载对应版本的 Debug 或 Release 产物。解压后安装其中的 APK。客户端最低支持 Android API 26。
+
+> [!NOTE]
+> [构建配置](./android/app/build.gradle.kts) 在没有配置正式签名时会使用调试签名构建 Release APK。自行发布前请核对签名配置。
+
+### 选择使用方式
+
+- **只使用内置浏览器**。首次启动选择「先跳过后端，仅使用内置浏览器」，在「浏览」页打开 X 或哔哩哔哩。此模式无需运行 Python 服务。
+- **连接自己的后端**。在首次启动页或「解析」页的服务器设置中，填入手机可以访问的服务地址和 `APP_PASSWORD`，点击「验证连接并进入」。之后可粘贴链接或通过系统分享打开。手机上的 `127.0.0.1` 指向手机自身。若服务运行在电脑上，请使用手机能访问的电脑地址，并确认服务正在相应的网络接口上监听。
+
+### 找到下载的文件
+
+文件按平台放在 `Download/FindVideo/<平台>/`。应用在具备目录写入权限时创建 `.nomedia`，减少媒体自动出现在系统相册中的情况。可在「已下载」中按平台筛选或搜索，打开单项菜单选择「系统分享」或「导出到系统相册」。导出会创建副本。
+
+## 常见问题
+
+| 现象 | 检查方法 |
+| --- | --- |
+| 不确定后端是否启动 | 在服务所在电脑打开 [健康检查](http://127.0.0.1:8000/api/health)，正常响应包含 `"status": "ok"` |
+| 音视频无法合并 | 查看健康检查中的 `ffmpeg` 字段。若为 `false`，确认启动服务的环境能执行 `ffmpeg -version`，再重启服务 |
+| 旧的下载链接失效 | 回到工作台重新解析原作品，再从新结果中选择媒体 |
+
+## 开发与测试
+
+[FastAPI 入口](./app/main.py) 负责请求处理，[平台解析器](./app/parsers/) 处理不同来源，[Web 界面](./app/static/) 使用静态页面和脚本。[Android 客户端](./android/) 使用 Kotlin 和 Jetpack Compose。
+
+在仓库根目录运行[后端测试](./tests/)。
+
+```bash
 uv run pytest -v
 ```
 
-## Android APK 云端自动打包（GitHub Actions）
-仓库内置 `.github/workflows/build-apk.yml`，无需本地安装 Android Studio：
-1. 推送代码到 GitHub 仓库（或手动触发 `workflow_dispatch`）；
-2. 在仓库 **Actions → Build Android APK → Artifacts** 下载 `FindVideo-debug.apk` 或 `FindVideo-release.apk` 直接侧载安装。
-- 如需自定义正式签名，可在仓库 Secrets 配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；未配置时自动回退调试签名，不影响侧载安装。
+本地构建 Android 客户端需准备 JDK 17、Android SDK 35 和 Gradle 8.11.1。以下命令与 [Android 构建工作流](./.github/workflows/build-apk.yml) 一致。
+
+```bash
+gradle -p android testDebugUnitTest --no-daemon
+gradle -p android assembleDebug assembleRelease --no-daemon
+```
+
+### 反馈与贡献
+
+在 [Issues](https://github.com/Ouroboros-ga/findVideo/issues) 中说明平台、客户端版本、复现步骤和预期结果。请使用可公开分享的样例，移除日志和截图中的个人信息、访问密码和登录凭据。提交解析器改动时，请附上可重复运行的测试。
+
+## 许可证
+
+本仓库尚未指定开源许可证。
