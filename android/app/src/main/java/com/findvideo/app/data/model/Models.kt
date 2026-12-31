@@ -96,7 +96,11 @@ data class XTweetBundle(
     val tweetId: String = "",
     val author: String = "x_user",
     val text: String = "",
-    val media: List<XMediaEntry> = emptyList()
+    val media: List<XMediaEntry> = emptyList(),
+    val videoIdHints: List<String> = emptyList(),
+    val thumbnailHints: List<String> = emptyList(),
+    val durationMillisHint: Long = 0L,
+    val hasVideoElement: Boolean = false
 )
 
 object PlatformDetector {

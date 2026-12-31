@@ -240,7 +240,7 @@ async def stream_batch_zip(
 
     for res in resources:
         arc_name = _deduplicate_filename(res.filename, seen_names)
-        if res.ytdlp_url and not res.url.startswith("http"):
+        if res.ytdlp_url and (not res.url.startswith("http") or ".m3u8" in res.url.lower()):
             # Fallback for ytdlp-only items included in batch
             tmp_dir = Path(tempfile.mkdtemp(prefix="fv_zip_yt_"))
             temp_dirs.append(tmp_dir)

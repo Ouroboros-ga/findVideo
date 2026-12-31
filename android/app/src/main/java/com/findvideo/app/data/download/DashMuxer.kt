@@ -71,6 +71,69 @@ object DashMuxer {
         }
     }
 
+    /**
+     * Lossless remuxer for single muxed TS / fMP4 files into a clean standard MP4 container.
+     */
+    fun remuxSingle(inputFile: File, outputFile: File) {
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+
+        try {
+            extractor.setDataSource(inputFile.absolutePath)
+            val trackMap = LinkedHashMap<Int, Int>()
+            val localMuxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = localMuxer
+
+            var bufSize = 2 * 1024 * 1024
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                    extractor.selectTrack(i)
+                    val outIdx = localMuxer.addTrack(fmt)
+                    trackMap[i] = outIdx
+                    val trackMax = runCatching { fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(0)
+                    if (trackMax > bufSize) bufSize = trackMax
+                }
+            }
+
+            require(trackMap.isNotEmpty()) { "未在媒体文件中检测到有效的音视频轨道" }
+            localMuxer.start()
+
+            val buffer = ByteBuffer.allocateDirect(bufSize)
+            val info = MediaCodec.BufferInfo()
+            val lastPtsByTrack = mutableMapOf<Int, Long>()
+
+            while (true) {
+                buffer.clear()
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                val srcIdx = extractor.sampleTrackIndex
+                val outIdx = trackMap[srcIdx]
+                if (outIdx != null) {
+                    var pts = extractor.sampleTime.coerceAtLeast(0L)
+                    val prevPts = lastPtsByTrack[outIdx]
+                    if (prevPts != null && pts < prevPts) {
+                        pts = prevPts
+                    }
+                    lastPtsByTrack[outIdx] = pts
+                    info.offset = 0
+                    info.size = sampleSize
+                    info.presentationTimeUs = pts
+                    @Suppress("WrongConstant")
+                    info.flags = extractor.sampleFlags
+                    localMuxer.writeSampleData(outIdx, buffer, info)
+                }
+                extractor.advance()
+            }
+
+            localMuxer.stop()
+        } finally {
+            runCatching { extractor.release() }
+            runCatching { muxer?.release() }
+        }
+    }
+
     private fun pumpTrack(
         extractor: MediaExtractor,
         muxer: MediaMuxer,

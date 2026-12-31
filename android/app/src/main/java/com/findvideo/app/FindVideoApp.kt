@@ -8,6 +8,7 @@ import com.findvideo.app.data.download.DownloadManager
 import com.findvideo.app.data.local.AppDatabase
 import com.findvideo.app.data.network.BackendApiClient
 import com.findvideo.app.data.network.BilibiliDirectClient
+import com.findvideo.app.data.network.XMediaResolver
 import com.findvideo.app.data.prefs.BrowserDataStore
 import com.findvideo.app.data.prefs.SettingsStore
 import com.findvideo.app.data.storage.StorageManager
@@ -25,6 +26,8 @@ class FindVideoApp : Application(), ImageLoaderFactory {
         private set
     lateinit var biliClient: BilibiliDirectClient
         private set
+    lateinit var xMediaResolver: XMediaResolver
+        private set
     lateinit var downloadManager: DownloadManager
         private set
 
@@ -36,6 +39,7 @@ class FindVideoApp : Application(), ImageLoaderFactory {
         database = AppDatabase.getInstance(this)
         apiClient = BackendApiClient(settingsStore)
         biliClient = BilibiliDirectClient(apiClient.httpClient)
+        xMediaResolver = XMediaResolver(apiClient.httpClient)
         downloadManager = DownloadManager(
             dao = database.downloadDao(),
             storageManager = storageManager,

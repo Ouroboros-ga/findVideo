@@ -14,17 +14,24 @@ android {
         applicationId = "com.findvideo.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.4.1"
+        versionCode = 7
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val envKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val localKeystoreFile = rootProject.file("findvideo-release.jks")
+    val resolvedKeystoreFile = when {
+        !envKeystorePath.isNullOrBlank() && file(envKeystorePath).exists() -> file(envKeystorePath)
+        localKeystoreFile.exists() -> localKeystoreFile
+        else -> null
+    }
+
     signingConfigs {
-        create("release") {
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank()) {
-                storeFile = file(keystorePath)
+        if (resolvedKeystoreFile != null) {
+            create("stable") {
+                storeFile = resolvedKeystoreFile
                 storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
                 keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: ""
                 keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: ""
@@ -33,15 +40,19 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (resolvedKeystoreFile != null) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-            signingConfig = if (!keystorePath.isNullOrBlank()) {
-                signingConfigs.getByName("release")
+            signingConfig = if (resolvedKeystoreFile != null) {
+                signingConfigs.getByName("stable")
             } else {
                 signingConfigs.getByName("debug")
             }

@@ -1,7 +1,9 @@
 package com.findvideo.app.ui.browser
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,12 +14,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,12 +43,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.findvideo.app.data.prefs.BrowserBookmarkEntry
+import com.findvideo.app.data.prefs.BrowserDataStore
 import com.findvideo.app.data.prefs.BrowserHistoryEntry
+import com.findvideo.app.data.prefs.HomeShortcutEntry
 import com.findvideo.app.ui.theme.FindBlue
 import com.findvideo.app.ui.theme.FindBorder
 import com.findvideo.app.ui.theme.FindMuted
@@ -304,6 +315,237 @@ fun AddBookmarkDialog(
                         "https://$trimmed"
                     }
                     onConfirm(title.trim().ifEmpty { finalUrl }, finalUrl)
+                }
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeShortcutActionSheet(
+    shortcut: HomeShortcutEntry,
+    onOpenInNewTab: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(bottom = 12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(shortcut.colorHex)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = shortcut.badgeText.ifBlank { BrowserDataStore.deriveBadgeText(shortcut.title, shortcut.url) },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = shortcut.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = shortcut.url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FindMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            HorizontalDivider(color = FindBorder)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenInNewTab)
+                    .padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = Color(0xFF334155), modifier = Modifier.size(22.dp))
+                Text("在新标签页打开", style = MaterialTheme.typography.bodyLarge, color = Color(0xFF0F172A))
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onEdit)
+                    .padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Outlined.Edit, contentDescription = null, tint = Color(0xFF334155), modifier = Modifier.size(22.dp))
+                Text("编辑名称 / 网址", style = MaterialTheme.typography.bodyLarge, color = Color(0xFF0F172A))
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onDelete)
+                    .padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = FindRed, modifier = Modifier.size(22.dp))
+                Text("删除快捷方式", style = MaterialTheme.typography.bodyLarge, color = FindRed)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+fun AddOrEditHomeShortcutDialog(
+    editing: HomeShortcutEntry? = null,
+    openWebTabs: List<BrowserTab> = emptyList(),
+    existingUrlKeys: Set<String> = emptySet(),
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, url: String) -> Unit,
+    onQuickAddTab: (BrowserTab) -> Unit = {},
+    onResetDefaults: (() -> Unit)? = null
+) {
+    var title by remember(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
+    var url by remember(editing?.id) { mutableStateOf(editing?.url.orEmpty()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (editing == null) "添加到首页快捷页" else "编辑快捷方式") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (editing == null && openWebTabs.isNotEmpty()) {
+                    Text(
+                        text = "从当前打开的标签页添加",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FindMuted
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 150.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(openWebTabs, key = { it.id }) { tab ->
+                            val alreadyAdded = BrowserDataStore.canonicalUrlKey(tab.url) in existingUrlKeys
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (alreadyAdded) Color(0xFFF1F5F9) else Color(0xFFF8FAFC),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !alreadyAdded) { onQuickAddTab(tab) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = tab.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = tab.url,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = FindMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (alreadyAdded) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CheckCircle,
+                                            contentDescription = "已添加",
+                                            tint = FindBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Add,
+                                            contentDescription = "添加",
+                                            tint = FindBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = FindBorder.copy(alpha = 0.6f))
+                }
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("名称") },
+                    placeholder = { Text("如：B站 / 个人常用网页") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it; error = null },
+                    label = { Text("网址") },
+                    placeholder = { Text("https://...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!error.isNullOrBlank()) {
+                    Text(error!!, color = FindRed, style = MaterialTheme.typography.bodySmall)
+                }
+                if (editing == null && onResetDefaults != null) {
+                    TextButton(
+                        onClick = onResetDefaults,
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("恢复默认快捷页", color = FindMuted, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val finalUrl = BrowserDataStore.normalizeShortcutUrl(url)
+                    if (finalUrl.isEmpty()) {
+                        error = "请输入网址"
+                        return@Button
+                    }
+                    onConfirm(title.trim(), finalUrl)
                 }
             ) {
                 Text("保存")

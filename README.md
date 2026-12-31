@@ -8,7 +8,7 @@ FindVideo 是一个可自托管的媒体解析工具。把作品链接粘贴到 
 
 | 平台 | Web 工作台 | Android 使用方式 |
 | --- | --- | --- |
-| X（Twitter） | 图片、视频、引用帖 | 在内置浏览器中直接处理 |
+| X（Twitter） | 图片、视频、引用帖、外链/广告卡片视频与 HLS | 在内置浏览器中直接处理（支持卡片视频与 HLS 合并下载） |
 | 哔哩哔哩 | 视频、短链接、动态和 Opus 图文 | 在内置浏览器中处理视频，也可连接后端解析链接 |
 | YouTube | 视频、Shorts、音频和封面 | 连接后端 |
 | 抖音 | 视频、图集和实况照片 | 连接后端 |
@@ -60,12 +60,19 @@ docker compose ps
 打开 [Build Android APK](https://github.com/Ouroboros-ga/findVideo/actions/workflows/build-apk.yml)，选择一次成功的构建，在 **Artifacts** 中下载对应版本的 Debug 或 Release 产物。解压后安装其中的 APK。客户端最低支持 Android API 26。
 
 > [!NOTE]
-> [构建配置](./android/app/build.gradle.kts) 在没有配置正式签名时会使用调试签名构建 Release APK。自行发布前请核对签名配置。
+> [构建配置](./android/app/build.gradle.kts) 未配置签名时会回退临时调试签名，导致新版本覆盖安装提示签名不一致。若在 GitHub 仓库 **Settings → Secrets and variables → Actions** 配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，`Debug` 与 `Release` APK 将共用同一把固定证书，支持后续直接覆盖升级（**请勿将 `.jks` 文件提交到公开仓库**）。
+>
+> 本地生成证书并复制 Base64（PowerShell）：
+> ```powershell
+> keytool -genkeypair -v -keystore findvideo-release.jks -alias findvideo -keyalg RSA -keysize 2048 -validity 9125
+> [Convert]::ToBase64String([IO.File]::ReadAllBytes("findvideo-release.jks")) | Set-Clipboard
+> ```
 
 ### 选择使用方式
 
 - **只使用内置浏览器**。首次启动选择「先跳过后端，仅使用内置浏览器」，在「浏览」页打开 X 或哔哩哔哩。此模式无需运行 Python 服务。
 - **连接自己的后端**。在首次启动页或「解析」页的服务器设置中，填入手机可以访问的服务地址和 `APP_PASSWORD`，点击「验证连接并进入」。之后可粘贴链接或通过系统分享打开。手机上的 `127.0.0.1` 指向手机自身。若服务运行在电脑上，请使用手机能访问的电脑地址，并确认服务正在相应的网络接口上监听。
+- **会话恢复与首页快捷页**。内置浏览器在退出后会自动保存当前打开的所有标签页与所在页面，下次启动时懒加载恢复；首页支持 4 列可自定义快捷页（长按可编辑或删除，删除支持撤销），可通过标签页抽屉或首页 `+ 添加` 弹窗将常用标签钉选到首页。
 
 ### 找到下载的文件
 

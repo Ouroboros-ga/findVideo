@@ -15,6 +15,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 @Serializable
@@ -36,6 +37,14 @@ class BackendApiClient(
         .writeTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    private val headHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
+        .build()
+
+    private val contentLengthCache = ConcurrentHashMap<String, Long>()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -151,6 +160,7 @@ class BackendApiClient(
     }
 
     suspend fun fetchContentLength(url: String): Long? = withContext(Dispatchers.IO) {
+        contentLengthCache[url]?.let { return@withContext it }
         runCatching {
             val reqBuilder = Request.Builder()
                 .url(url)
@@ -160,9 +170,16 @@ class BackendApiClient(
             if (!xCookie.isNullOrBlank()) {
                 reqBuilder.header("Cookie", xCookie)
             }
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            headHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                resp.header("Content-Length")?.toLongOrNull()
+                val len = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                if (len != null) {
+                    if (contentLengthCache.size > 500) {
+                        contentLengthCache.clear()
+                    }
+                    contentLengthCache[url] = len
+                }
+                len
             }
         }.getOrNull()
     }

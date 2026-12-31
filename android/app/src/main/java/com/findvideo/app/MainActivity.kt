@@ -22,8 +22,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -31,12 +33,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.findvideo.app.data.model.DownloadRecordMatcher
 import com.findvideo.app.data.model.MediaItemDto
 import com.findvideo.app.data.model.PlatformType
@@ -44,9 +50,11 @@ import com.findvideo.app.data.model.XMediaEntry
 import com.findvideo.app.data.model.XVideoVariant
 import com.findvideo.app.data.model.XTweetBundle
 import com.findvideo.app.data.network.BiliExtractResult
+import com.findvideo.app.data.network.XMediaResolver
 import com.findvideo.app.data.storage.FilenameGenerator
 import com.findvideo.app.ui.browser.BrowserScreen
 import com.findvideo.app.ui.browser.BrowserTabManager
+import com.findvideo.app.ui.browser.DownloadLoadingBottomSheet
 import com.findvideo.app.ui.browser.MultiMediaSelectBottomSheet
 import com.findvideo.app.ui.browser.SelectableXItem
 import com.findvideo.app.ui.browser.VideoQualityBottomSheet
@@ -57,8 +65,7 @@ import com.findvideo.app.ui.parser.ParserScreen
 import com.findvideo.app.ui.preview.RemoteImagePreviewOverlay
 import com.findvideo.app.ui.theme.FindRed
 import com.findvideo.app.ui.theme.FindVideoTheme
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -100,7 +107,15 @@ class MainActivity : ComponentActivity() {
 }
 
 private sealed class ActiveBrowserSheet {
+    abstract val requestId: Long
+
+    data class Loading(
+        override val requestId: Long,
+        val message: String
+    ) : ActiveBrowserSheet()
+
     data class VideoQuality(
+        override val requestId: Long,
         val platform: PlatformType,
         val referer: String,
         val thumbnailUrl: String,
@@ -110,6 +125,7 @@ private sealed class ActiveBrowserSheet {
     ) : ActiveBrowserSheet()
 
     data class MultiSelect(
+        override val requestId: Long,
         val platform: PlatformType,
         val referer: String,
         val items: List<SelectableXItem>
@@ -146,6 +162,9 @@ private fun MainRootScreen(
     var selectedTab by remember { mutableIntStateOf(if (sharedText != null) 1 else 0) }
     var pendingParserText by remember { mutableStateOf(sharedText) }
     var activeSheet by remember { mutableStateOf<ActiveBrowserSheet?>(null) }
+    var activeSheetJob by remember { mutableStateOf<Job?>(null) }
+    var sheetSeq by remember { mutableLongStateOf(0L) }
+    var activeSheetSizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var activeImagePreview by remember { mutableStateOf<ActiveImagePreview?>(null) }
 
     if (sharedText != null && pendingParserText != sharedText) {
@@ -162,12 +181,54 @@ private fun MainRootScreen(
         scope.launch { snackbarHostState.showSnackbar(msg) }
     }
 
-    fun handleTweetMediaClick(bundle: XTweetBundle) {
+    fun showUndoToast(msg: String, actionLabel: String, onUndo: () -> Unit) {
+        scope.launch {
+            val res = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = actionLabel,
+                duration = SnackbarDuration.Short
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                onUndo()
+            }
+        }
+    }
+
+    fun dismissActiveSheet() {
+        activeSheetJob?.cancel()
+        activeSheetJob = null
+        activeSheet = null
+        activeSheetSizes = emptyMap()
+    }
+
+    fun launchProgressiveSizeFetch(reqId: Long, urls: List<String>) {
+        val candidates = urls.distinct().filter {
+            it.isNotBlank() && !XMediaResolver.isHlsUrl(it) && !XMediaResolver.isVmapUrl(it)
+        }
+        if (candidates.isEmpty()) return
+        candidates.forEach { url ->
+            scope.launch {
+                val size = app.apiClient.fetchContentLength(url) ?: return@launch
+                if (activeSheet?.requestId == reqId) {
+                    activeSheetSizes = activeSheetSizes + (url to size)
+                }
+            }
+        }
+    }
+
+    fun openResolvedXTweetSheet(reqId: Long, bundle: XTweetBundle) {
         val media = bundle.media
         if (media.isEmpty()) {
-            showToast("未能从该推文中提取到图片或视频，请稍后刷新重试")
+            dismissActiveSheet()
+            val msg = if (bundle.hasVideoElement) {
+                "未捕获到该广告卡片视频流，请先点击播放 1~2 秒后再点下载按钮"
+            } else {
+                "未能从该推文中提取到图片或视频，请稍后刷新重试"
+            }
+            showToast(msg)
             return
         }
+
         val stem = FilenameGenerator.cleanTitleStem(
             rawText = bundle.text,
             platform = PlatformType.X,
@@ -181,23 +242,22 @@ private fun MainRootScreen(
             val filename = FilenameGenerator.buildFilename(stem, single.ext)
             val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.X, single)
             val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, single.url, sourceKey)
-            scope.launch {
-                val size = app.apiClient.fetchContentLength(single.url)
-                activeSheet = ActiveBrowserSheet.MultiSelect(
-                    platform = PlatformType.X,
-                    referer = "https://x.com/",
-                    items = listOf(
-                        SelectableXItem(
-                            entry = single,
-                            filename = filename,
-                            selected = !downloaded,
-                            sizeBytes = size,
-                            isDownloaded = downloaded,
-                            sourceKey = sourceKey
-                        )
+            activeSheet = ActiveBrowserSheet.MultiSelect(
+                requestId = reqId,
+                platform = PlatformType.X,
+                referer = "https://x.com/",
+                items = listOf(
+                    SelectableXItem(
+                        entry = single,
+                        filename = filename,
+                        selected = !downloaded,
+                        sizeBytes = null,
+                        isDownloaded = downloaded,
+                        sourceKey = sourceKey
                     )
                 )
-            }
+            )
+            launchProgressiveSizeFetch(reqId, listOf(single.url))
             return
         }
 
@@ -206,60 +266,91 @@ private fun MainRootScreen(
             val filename = FilenameGenerator.buildFilename(stem, "mp4")
             val rawVariants = entry.variants.ifEmpty {
                 listOf(XVideoVariant(label = "最佳画质", url = entry.url))
-            }
-            scope.launch {
-                val withSizes = rawVariants.take(4).map { v ->
-                    async {
-                        val size = app.apiClient.fetchContentLength(v.url)
-                        v.copy(sizeBytes = size)
-                    }
-                }.awaitAll()
-                activeSheet = ActiveBrowserSheet.VideoQuality(
-                    platform = PlatformType.X,
-                    referer = "https://x.com/",
-                    thumbnailUrl = entry.thumbnailUrl,
-                    durationMillis = entry.durationMillis,
-                    filename = filename,
-                    variants = withSizes
-                )
-            }
+            }.take(4)
+            activeSheet = ActiveBrowserSheet.VideoQuality(
+                requestId = reqId,
+                platform = PlatformType.X,
+                referer = "https://x.com/",
+                thumbnailUrl = entry.thumbnailUrl,
+                durationMillis = entry.durationMillis.takeIf { it > 0L } ?: bundle.durationMillisHint,
+                filename = filename,
+                variants = rawVariants
+            )
+            launchProgressiveSizeFetch(reqId, rawVariants.map { it.url })
             return
         }
 
-        scope.launch {
-            val selectable = media.mapIndexed { idx, entry ->
-                async {
-                    val file = FilenameGenerator.buildFilename(
-                        stem = stem,
-                        ext = entry.ext,
-                        index = idx + 1
-                    )
-                    val targetUrl = entry.variants.firstOrNull()?.url ?: entry.url
-                    val size = app.apiClient.fetchContentLength(targetUrl)
-                    val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.X, entry)
-                    val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, targetUrl, sourceKey)
-                    SelectableXItem(
-                        entry = entry,
-                        filename = file,
-                        selected = !downloaded,
-                        sizeBytes = size,
-                        isDownloaded = downloaded,
-                        sourceKey = sourceKey
-                    )
-                }
-            }.awaitAll()
-            activeSheet = ActiveBrowserSheet.MultiSelect(
-                platform = PlatformType.X,
-                referer = "https://x.com/",
-                items = selectable
+        val selectable = media.mapIndexed { idx, entry ->
+            val file = FilenameGenerator.buildFilename(
+                stem = stem,
+                ext = entry.ext,
+                index = idx + 1
             )
+            val targetUrl = entry.variants.firstOrNull()?.url ?: entry.url
+            val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.X, entry)
+            val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, targetUrl, sourceKey)
+            SelectableXItem(
+                entry = entry,
+                filename = file,
+                selected = !downloaded,
+                sizeBytes = null,
+                isDownloaded = downloaded,
+                sourceKey = sourceKey
+            )
+        }
+        activeSheet = ActiveBrowserSheet.MultiSelect(
+            requestId = reqId,
+            platform = PlatformType.X,
+            referer = "https://x.com/",
+            items = selectable
+        )
+        launchProgressiveSizeFetch(
+            reqId,
+            selectable.map { it.entry.variants.firstOrNull()?.url ?: it.entry.url }
+        )
+    }
+
+    fun handleTweetMediaClick(
+        rawBundle: XTweetBundle,
+        observedStreams: com.findvideo.app.data.network.XObservedStreamStore
+    ) {
+        activeSheetJob?.cancel()
+        val reqId = ++sheetSeq
+        activeSheetSizes = emptyMap()
+
+        val needsNetworkResolve = rawBundle.media.isEmpty() || rawBundle.media.any { entry ->
+            if (entry.kind != "video" && entry.kind != "gif") {
+                false
+            } else {
+                val vars = entry.variants.ifEmpty { listOf(XVideoVariant(label = "", url = entry.url)) }
+                val hasVmap = vars.any { XMediaResolver.isVmapUrl(it.url) }
+                val onlyHls = vars.isNotEmpty() && vars.all { XMediaResolver.isHlsUrl(it.url) }
+                hasVmap || onlyHls
+            }
+        }
+
+        if (!needsNetworkResolve) {
+            openResolvedXTweetSheet(reqId, rawBundle)
+            return
+        }
+
+        activeSheet = ActiveBrowserSheet.Loading(requestId = reqId, message = "正在解析视频资源...")
+        activeSheetJob = scope.launch {
+            val resolved = app.xMediaResolver.resolveBundle(rawBundle, observedStreams)
+            if (activeSheet?.requestId != reqId) return@launch
+            openResolvedXTweetSheet(reqId, resolved)
         }
     }
 
     fun handleBiliDownloadClick(pageUrl: String) {
-        scope.launch {
-            showToast("正在提取 B站当前页面清晰度...")
+        activeSheetJob?.cancel()
+        val reqId = ++sheetSeq
+        activeSheetSizes = emptyMap()
+        activeSheet = ActiveBrowserSheet.Loading(requestId = reqId, message = "正在解析 B站清晰度...")
+
+        activeSheetJob = scope.launch {
             app.biliClient.extractFromPageUrl(pageUrl).onSuccess { result ->
+                if (activeSheet?.requestId != reqId) return@onSuccess
                 when (result) {
                     is BiliExtractResult.Video -> {
                         val stem = FilenameGenerator.cleanTitleStem(
@@ -273,6 +364,7 @@ private fun MainRootScreen(
                             showToast("未登录状态仅开放部分画质，登录后可解锁 1080P/4K/大会员")
                         }
                         activeSheet = ActiveBrowserSheet.VideoQuality(
+                            requestId = reqId,
                             platform = PlatformType.BILIBILI,
                             referer = result.referer,
                             thumbnailUrl = result.thumbnailUrl,
@@ -294,6 +386,7 @@ private fun MainRootScreen(
                             val sourceKey = DownloadRecordMatcher.mediaEntryKey(PlatformType.BILIBILI, single)
                             val downloaded = DownloadRecordMatcher.isDownloaded(completedTasks, single.url, sourceKey)
                             activeSheet = ActiveBrowserSheet.MultiSelect(
+                                requestId = reqId,
                                 platform = PlatformType.BILIBILI,
                                 referer = result.referer,
                                 items = listOf(
@@ -320,6 +413,7 @@ private fun MainRootScreen(
                                 )
                             }
                             activeSheet = ActiveBrowserSheet.MultiSelect(
+                                requestId = reqId,
                                 platform = PlatformType.BILIBILI,
                                 referer = result.referer,
                                 items = selectable
@@ -328,16 +422,20 @@ private fun MainRootScreen(
                     }
                 }
             }.onFailure { err ->
+                if (activeSheet?.requestId != reqId) return@onFailure
+                dismissActiveSheet()
                 showToast(err.message ?: "B站资源提取失败")
             }
         }
     }
 
+    lateinit var tabManagerRef: BrowserTabManager
     val tabManager = remember {
         BrowserTabManager(
             context = app,
+            browserDataStore = app.browserDataStore,
             onTweetClicked = { bundle ->
-                scope.launch { handleTweetMediaClick(bundle) }
+                handleTweetMediaClick(bundle, tabManagerRef.observedXStreams)
             },
             onBiliDownloadClicked = { pageUrl ->
                 handleBiliDownloadClick(pageUrl)
@@ -345,11 +443,22 @@ private fun MainRootScreen(
             onPageVisited = { visitedUrl, visitedTitle ->
                 app.browserDataStore.recordVisit(visitedUrl, visitedTitle)
             }
-        )
+        ).also { tabManagerRef = it }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { tabManager.destroyAll() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, tabManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                tabManager.persistSessionNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            tabManager.persistSessionNow()
+            tabManager.destroyAll()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -461,7 +570,8 @@ private fun MainRootScreen(
                         pendingParserText = extUrl
                         selectedTab = 1
                     },
-                    onShowMessage = ::showToast
+                    onShowMessage = ::showToast,
+                    onShowUndoMessage = ::showUndoToast
                 )
                 1 -> ParserScreen(
                     pendingSharedText = pendingParserText,
@@ -486,7 +596,8 @@ private fun MainRootScreen(
                     items = completedTasks,
                     dao = dao,
                     storageManager = app.storageManager,
-                    onShowMessage = ::showToast
+                    onShowMessage = ::showToast,
+                    onShowUndoMessage = ::showUndoToast
                 )
             }
         }
@@ -505,19 +616,27 @@ private fun MainRootScreen(
     }
 
     when (val sheet = activeSheet) {
+        is ActiveBrowserSheet.Loading -> {
+            DownloadLoadingBottomSheet(
+                message = sheet.message,
+                onDismiss = ::dismissActiveSheet
+            )
+        }
         is ActiveBrowserSheet.VideoQuality -> {
             VideoQualityBottomSheet(
+                sheetId = sheet.requestId,
                 thumbnailUrl = sheet.thumbnailUrl,
                 durationMillis = sheet.durationMillis,
                 defaultFilename = sheet.filename,
                 variants = sheet.variants,
+                sizeMap = activeSheetSizes,
                 isVariantDownloaded = { variant ->
                     val key = DownloadRecordMatcher.videoVariantKey(sheet.platform, sheet.referer, variant)
                     DownloadRecordMatcher.isDownloaded(completedTasks, variant.url, key)
                 },
-                onDismiss = { activeSheet = null },
+                onDismiss = ::dismissActiveSheet,
                 onDownload = { chosenVariant, finalName ->
-                    activeSheet = null
+                    dismissActiveSheet()
                     val key = DownloadRecordMatcher.videoVariantKey(sheet.platform, sheet.referer, chosenVariant)
                     app.downloadManager.enqueue(
                         url = chosenVariant.url,
@@ -537,10 +656,12 @@ private fun MainRootScreen(
         }
         is ActiveBrowserSheet.MultiSelect -> {
             MultiMediaSelectBottomSheet(
+                sheetId = sheet.requestId,
                 initialItems = sheet.items,
-                onDismiss = { activeSheet = null },
+                sizeMap = activeSheetSizes,
+                onDismiss = ::dismissActiveSheet,
                 onDownloadSelected = { chosenItems ->
-                    activeSheet = null
+                    dismissActiveSheet()
                     chosenItems.forEach { item ->
                         val isVideo = item.entry.kind != "image"
                         val dlUrl = item.entry.variants.firstOrNull()?.url ?: item.entry.url

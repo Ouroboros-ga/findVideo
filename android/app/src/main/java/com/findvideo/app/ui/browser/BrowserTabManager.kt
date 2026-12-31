@@ -7,6 +7,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -16,6 +17,9 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.findvideo.app.data.model.PlatformDetector
 import com.findvideo.app.data.model.XTweetBundle
+import com.findvideo.app.data.network.XObservedStreamStore
+import com.findvideo.app.data.prefs.BrowserDataStore
+import com.findvideo.app.data.prefs.SavedBrowserTab
 import kotlinx.serialization.json.Json
 import java.net.URLEncoder
 import java.util.UUID
@@ -59,6 +63,7 @@ data class BrowserTab(
 
 class BrowserTabManager(
     private val context: Context,
+    private val browserDataStore: BrowserDataStore,
     private val onTweetClicked: (XTweetBundle) -> Unit,
     private val onBiliDownloadClicked: (String) -> Unit,
     private val onPageVisited: (url: String, title: String) -> Unit = { _, _ -> }
@@ -78,12 +83,58 @@ class BrowserTabManager(
     val activeTabId = mutableStateOf("")
     val externalUrlBanner = mutableStateOf<String?>(null)
     val showAddressBar = mutableStateOf(true)
+    val observedXStreams = XObservedStreamStore()
 
     private val webViews = mutableMapOf<String, WebView>()
     private val mobileUserAgents = mutableMapOf<String, String>()
 
     init {
-        createNewTab(BrowserTab.URL_HOME)
+        restoreSavedSession()
+    }
+
+    private fun restoreSavedSession() {
+        val saved = browserDataStore.loadSession()
+        if (saved != null && saved.tabs.isNotEmpty()) {
+            tabs.clear()
+            saved.tabs.forEach { st ->
+                val safeUrl = st.url.ifBlank { BrowserTab.URL_HOME }
+                tabs.add(
+                    BrowserTab(
+                        id = st.id.ifBlank { UUID.randomUUID().toString() },
+                        title = st.title.ifBlank { if (safeUrl == BrowserTab.URL_HOME) "主页" else safeUrl },
+                        url = safeUrl,
+                        desktopModeOverride = st.desktopModeOverride
+                    )
+                )
+            }
+            val active = tabs.firstOrNull { it.id == saved.activeTabId } ?: tabs.first()
+            activeTabId.value = active.id
+            showAddressBar.value = true
+            externalUrlBanner.value = if (active.isHomePage || PlatformDetector.isInAppBrowserDomain(active.url)) {
+                null
+            } else {
+                active.url
+            }
+        } else {
+            createNewTab(BrowserTab.URL_HOME)
+        }
+    }
+
+    private fun persistSession(synchronous: Boolean = false) {
+        val snapshot = tabs.map { tab ->
+            SavedBrowserTab(
+                id = tab.id,
+                title = tab.title,
+                url = tab.url,
+                desktopModeOverride = tab.desktopModeOverride
+            )
+        }
+        browserDataStore.saveSession(snapshot, activeTabId.value, synchronous = synchronous)
+    }
+
+    fun persistSessionNow() {
+        persistSession(synchronous = true)
+        runCatching { CookieManager.getInstance().flush() }
     }
 
     fun activeTab(): BrowserTab? = tabs.firstOrNull { it.id == activeTabId.value }
@@ -116,6 +167,7 @@ class BrowserTabManager(
         } else {
             normalized
         }
+        persistSession()
     }
 
     fun navigateActiveTab(rawInput: String) {
@@ -148,6 +200,7 @@ class BrowserTabManager(
         )
         showAddressBar.value = true
         externalUrlBanner.value = null
+        persistSession()
     }
 
     fun toggleDesktopMode(): Boolean {
@@ -166,6 +219,7 @@ class BrowserTabManager(
             showAddressBar.value = true
             wv.loadUrl(targetUrl)
         }
+        persistSession()
         return newDesktop
     }
 
@@ -179,6 +233,7 @@ class BrowserTabManager(
             } else {
                 currentUrl
             }
+            persistSession()
         }
     }
 
@@ -190,6 +245,7 @@ class BrowserTabManager(
             tabs[0] = BrowserTab(id = only.id, title = "主页", url = BrowserTab.URL_HOME)
             showAddressBar.value = true
             externalUrlBanner.value = null
+            persistSession()
             return
         }
         val idx = tabs.indexOfFirst { it.id == tabId }
@@ -207,6 +263,7 @@ class BrowserTabManager(
                 next.url
             }
         }
+        persistSession()
     }
 
     fun closeOtherTabs() {
@@ -217,6 +274,7 @@ class BrowserTabManager(
             webViews.remove(id)?.destroy()
             mobileUserAgents.remove(id)
         }
+        persistSession()
     }
 
     fun goBack(): Boolean {
@@ -254,8 +312,10 @@ class BrowserTabManager(
         val old = tabs[idx]
         if (old.isHomePage && url.isNullOrBlank()) return
         val nextUrl = if (url == "about:blank" && old.isHomePage) BrowserTab.URL_HOME else (url ?: old.url)
+        val nextTitle = title?.takeIf { it.isNotBlank() && it != "about:blank" } ?: old.title
+        val changed = nextUrl != old.url || nextTitle != old.title
         tabs[idx] = old.copy(
-            title = title?.takeIf { it.isNotBlank() && it != "about:blank" } ?: old.title,
+            title = nextTitle,
             url = nextUrl,
             canGoBack = wv?.canGoBack() ?: old.canGoBack,
             canGoForward = wv?.canGoForward() ?: old.canGoForward
@@ -266,6 +326,9 @@ class BrowserTabManager(
             } else {
                 nextUrl
             }
+        }
+        if (changed) {
+            persistSession()
         }
     }
 
@@ -392,6 +455,14 @@ class BrowserTabManager(
         }
 
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                observedXStreams.observe(request.url?.toString())
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
                 val scheme = uri.scheme?.lowercase().orEmpty()

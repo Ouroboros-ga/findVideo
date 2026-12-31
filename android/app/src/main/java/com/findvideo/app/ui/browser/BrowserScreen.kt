@@ -11,9 +11,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,16 +31,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.BookmarkAdd
@@ -49,6 +54,7 @@ import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Send
@@ -87,16 +93,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.findvideo.app.data.prefs.BrowserDataStore
+import com.findvideo.app.data.prefs.HomeShortcutEntry
 import com.findvideo.app.ui.theme.FindBlue
 import com.findvideo.app.ui.theme.FindBlueSoft
 import com.findvideo.app.ui.theme.FindBorder
@@ -108,21 +118,7 @@ private val BiliPink = Color(0xFFFB7299)
 private val HeaderInk = Color(0xFF0F172A)
 private val HeaderPillBg = Color(0xFFEEF1F8)
 
-private data class HomeBookmark(
-    val title: String,
-    val badge: String,
-    val badgeColor: Color,
-    val url: String
-)
-
-private val HOME_BOOKMARKS = listOf(
-    HomeBookmark("X", "X", Color.Black, BrowserTab.URL_X_HOME),
-    HomeBookmark("B站", "B", BiliPink, BrowserTab.URL_BILI_HOME),
-    HomeBookmark("YouTube", "Y", Color(0xFFE11D48), "https://m.youtube.com/"),
-    HomeBookmark("抖音", "抖", Color(0xFF1E293B), "https://www.douyin.com/"),
-    HomeBookmark("小红书", "红", FindRed, "https://www.xiaohongshu.com/")
-)
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BrowserScreen(
     tabManager: BrowserTabManager,
@@ -132,15 +128,21 @@ fun BrowserScreen(
     hasBackendUrl: Boolean,
     onSyncBiliCookieToBackend: () -> Unit,
     onSendExternalUrlToParser: (String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onShowUndoMessage: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { msg, _, _ -> onShowMessage(msg) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val haptics = LocalHapticFeedback.current
     val activeTab = tabManager.activeTab()
 
     val historyEntries by browserDataStore.history.collectAsState()
     val bookmarkEntries by browserDataStore.bookmarks.collectAsState()
+    val homeShortcuts by browserDataStore.homeShortcuts.collectAsState()
+    val existingShortcutUrlKeys = remember(homeShortcuts) {
+        homeShortcuts.map { BrowserDataStore.canonicalUrlKey(it.url) }.toSet()
+    }
 
     var addressText by remember(activeTab?.id, activeTab?.url) {
         mutableStateOf(if (activeTab?.isHomePage == true) "" else activeTab?.url.orEmpty())
@@ -152,6 +154,25 @@ fun BrowserScreen(
     var showAddBookmarkDialog by remember { mutableStateOf(false) }
     var addBookmarkPresetTitle by remember { mutableStateOf("") }
     var addBookmarkPresetUrl by remember { mutableStateOf("") }
+    var activeShortcutMenu by remember { mutableStateOf<HomeShortcutEntry?>(null) }
+    var editingShortcut by remember { mutableStateOf<HomeShortcutEntry?>(null) }
+    var showShortcutDialog by remember { mutableStateOf(false) }
+
+    fun togglePinTab(tab: BrowserTab) {
+        if (tab.isHomePage) return
+        val key = BrowserDataStore.canonicalUrlKey(tab.url)
+        if (key in existingShortcutUrlKeys) {
+            val removed = browserDataStore.removeShortcutByUrl(tab.url)
+            if (removed != null) {
+                onShowUndoMessage("已从首页移除「${removed.second.title}」", "撤销") {
+                    browserDataStore.restoreShortcut(removed.second, removed.first)
+                }
+            }
+        } else {
+            val saved = browserDataStore.addOrUpdateShortcut(tab.title, tab.url)
+            onShowMessage("已添加到首页快捷页：${saved.title}")
+        }
+    }
 
     LaunchedEffect(activeTab?.url) {
         if (!addressFocused) {
@@ -242,21 +263,31 @@ fun BrowserScreen(
                     ) {
                         items(tabManager.tabs, key = { it.id }) { tab ->
                             val isSelected = tab.id == tabManager.activeTabId.value
+                            val isPinnedToHome = !tab.isHomePage &&
+                                BrowserDataStore.canonicalUrlKey(tab.url) in existingShortcutUrlKeys
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isSelected) FindBlueSoft else Color(0xFFF8FAFC),
                                 border = if (isSelected) BorderStroke(1.dp, FindBlue.copy(alpha = 0.35f)) else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        tabManager.selectTab(tab.id)
-                                        scope.launch { drawerState.close() }
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            tabManager.selectTab(tab.id)
+                                            scope.launch { drawerState.close() }
+                                        },
+                                        onLongClick = {
+                                            if (!tab.isHomePage) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                togglePinTab(tab)
+                                            }
+                                        }
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -293,6 +324,19 @@ fun BrowserScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    if (!tab.isHomePage) {
+                                        IconButton(
+                                            onClick = { togglePinTab(tab) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPinnedToHome) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                                contentDescription = "添加到首页快捷页",
+                                                tint = if (isPinnedToHome) FindBlue else FindMuted,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = { tabManager.closeTab(tab.id) },
@@ -668,10 +712,19 @@ fun BrowserScreen(
                 // Body content: Home page or active WebView
                 if (activeTab == null || activeTab.isHomePage) {
                     BrowserHomePage(
+                        shortcuts = homeShortcuts,
                         modifier = Modifier.weight(1f),
                         onNavigate = { target ->
                             focusManager.clearFocus()
                             tabManager.navigateActiveTab(target)
+                        },
+                        onAddShortcutClick = {
+                            editingShortcut = null
+                            showShortcutDialog = true
+                        },
+                        onLongPressShortcut = { shortcut ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            activeShortcutMenu = shortcut
                         }
                     )
                 } else {
@@ -784,12 +837,75 @@ fun BrowserScreen(
             }
         )
     }
+
+    activeShortcutMenu?.let { shortcut ->
+        HomeShortcutActionSheet(
+            shortcut = shortcut,
+            onOpenInNewTab = {
+                activeShortcutMenu = null
+                tabManager.createNewTab(shortcut.url)
+            },
+            onEdit = {
+                activeShortcutMenu = null
+                editingShortcut = shortcut
+                showShortcutDialog = true
+            },
+            onDelete = {
+                activeShortcutMenu = null
+                val removed = browserDataStore.removeShortcut(shortcut.id)
+                if (removed != null) {
+                    onShowUndoMessage("已删除快捷方式「${shortcut.title}」", "撤销") {
+                        browserDataStore.restoreShortcut(removed.second, removed.first)
+                    }
+                }
+            },
+            onDismiss = { activeShortcutMenu = null }
+        )
+    }
+
+    if (showShortcutDialog) {
+        val openWebTabs = tabManager.tabs.filter { !it.isHomePage }
+        AddOrEditHomeShortcutDialog(
+            editing = editingShortcut,
+            openWebTabs = openWebTabs,
+            existingUrlKeys = existingShortcutUrlKeys,
+            onDismiss = {
+                showShortcutDialog = false
+                editingShortcut = null
+            },
+            onConfirm = { title, url ->
+                val saved = browserDataStore.addOrUpdateShortcut(
+                    title = title,
+                    url = url,
+                    existingId = editingShortcut?.id
+                )
+                showShortcutDialog = false
+                val wasEdit = editingShortcut != null
+                editingShortcut = null
+                onShowMessage(if (wasEdit) "已更新「${saved.title}」" else "已添加到首页快捷页：${saved.title}")
+            },
+            onQuickAddTab = { tab ->
+                val saved = browserDataStore.addOrUpdateShortcut(tab.title, tab.url)
+                onShowMessage("已添加到首页快捷页：${saved.title}")
+            },
+            onResetDefaults = {
+                browserDataStore.resetDefaultShortcuts()
+                showShortcutDialog = false
+                editingShortcut = null
+                onShowMessage("已恢复默认快捷页")
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BrowserHomePage(
+    shortcuts: List<HomeShortcutEntry>,
     modifier: Modifier = Modifier,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    onAddShortcutClick: () -> Unit,
+    onLongPressShortcut: (HomeShortcutEntry) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
 
@@ -797,10 +913,13 @@ private fun BrowserHomePage(
         modifier = modifier
             .fillMaxWidth()
             .background(Color(0xFFF8FAFC))
-            .padding(horizontal = 24.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        Spacer(modifier = Modifier.height(24.dp))
+
         Text(
             text = "拾光",
             style = MaterialTheme.typography.headlineMedium,
@@ -829,40 +948,96 @@ private fun BrowserHomePage(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(28.dp))
 
-        Row(
+        val tiles: List<HomeShortcutEntry?> = shortcuts + null
+        val rows = tiles.chunked(4)
+
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            HOME_BOOKMARKS.forEach { bm ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onNavigate(bm.url) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+            rows.forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(bm.badgeColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = bm.badge,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
+                    rowItems.forEach { shortcut ->
+                        if (shortcut != null) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = { onNavigate(shortcut.url) },
+                                        onLongClick = { onLongPressShortcut(shortcut) }
+                                    )
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(shortcut.colorHex)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = shortcut.badgeText.ifBlank {
+                                            BrowserDataStore.deriveBadgeText(shortcut.title, shortcut.url)
+                                        },
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
+                                }
+                                Text(
+                                    text = shortcut.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF334155),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onAddShortcutClick() }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFE2E8F0)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = "添加快捷方式",
+                                        tint = Color(0xFF334155),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "添加",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF475569),
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
                     }
-                    Text(
-                        text = bm.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF334155)
-                    )
+                    repeat(4 - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }

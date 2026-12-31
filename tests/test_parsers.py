@@ -534,3 +534,193 @@ def test_parse_bilibili_4k_tier(auth_client, monkeypatch: pytest.MonkeyPatch):
     assert len(data["videos"]) == 3
     assert "4K" in data["videos"][0]["label"]
 
+
+@respx.mock
+def test_parse_x_unified_card_via_syndication(auth_client):
+    tweet_id = "1901234567890123456"
+    token = x_parser._compute_syndication_token(tweet_id)
+    respx.get(f"https://api.fxtwitter.com/brand/status/{tweet_id}").mock(
+        return_value=httpx.Response(200, json={"code": 200, "tweet": {"text": "广告视频 https://t.co/ad1", "author": {"name": "Brand", "screen_name": "brand"}, "media": {}}})
+    )
+    unified_card = {
+        "media_entities": {
+            "3_111": {
+                "type": "video",
+                "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/111/img/thumb.jpg",
+                "original_info": {"width": 1280, "height": 720},
+                "video_info": {
+                    "duration_millis": 129000,
+                    "variants": [
+                        {"content_type": "application/x-mpegURL", "url": "https://video.twimg.com/amplify_video/111/pl/master.m3u8"},
+                        {"content_type": "video/mp4", "bitrate": 832000, "url": "https://video.twimg.com/amplify_video/111/vid/avc1/640x360/a.mp4"},
+                        {"content_type": "video/mp4", "bitrate": 2176000, "url": "https://video.twimg.com/amplify_video/111/vid/avc1/1280x720/b.mp4"},
+                    ],
+                },
+            }
+        },
+        "destination_objects": {
+            "dest_1": {"data": {"url_data": {"vanity": "example.com"}}}
+        },
+    }
+    respx.get(f"https://cdn.syndication.twimg.com/tweet-result?id={tweet_id}&lang=en&token={token}").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "text": "https://t.co/ad1",
+                "user": {"name": "Brand", "screen_name": "brand"},
+                "card": {
+                    "name": "unified_card",
+                    "binding_values": {
+                        "unified_card": {"string_value": json.dumps(unified_card)}
+                    },
+                },
+            },
+        )
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": f"https://x.com/brand/status/{tweet_id}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["platform"] == "x"
+    assert data["content_kind"] == "video"
+    assert data["content_kind_label"] == "X 卡片视频"
+    assert data["title"] == "example.com"
+    assert len(data["videos"]) == 2
+    assert "720P" in data["videos"][0]["label"]
+    assert data["videos"][0]["duration"] == 129.0
+    assert "视频卡片" in (data["notice"] or "")
+
+
+@respx.mock
+def test_parse_x_legacy_vmap_card_via_syndication(auth_client):
+    tweet_id = "1902223334445556667"
+    token = x_parser._compute_syndication_token(tweet_id)
+    vmap_url = "https://amp.twimg.com/vmap/987654.vmap"
+    respx.get(f"https://api.fxtwitter.com/ads/status/{tweet_id}").mock(return_value=httpx.Response(404))
+    respx.get(f"https://cdn.syndication.twimg.com/tweet-result?id={tweet_id}&lang=en&token={token}").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "text": "推广视频",
+                "user": {"name": "AdsAccount", "screen_name": "ads"},
+                "card": {
+                    "name": "promo_video_website",
+                    "binding_values": [
+                        {"key": "amplify_url_vmap", "value": {"string_value": vmap_url}},
+                        {"key": "content_duration_seconds", "value": {"string_value": "187"}},
+                        {"key": "player_image_original", "value": {"image_value": {"url": "https://pbs.twimg.com/amplify_video_thumb/987654/img/poster.jpg", "width": 1280, "height": 720}}},
+                    ],
+                },
+            },
+        )
+    )
+    vmap_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <vmap:VMAP xmlns:vmap="http://www.iab.net/videosuite/vmap" xmlns:tw="http://twitter.com/schema/videoVMapV2.xsd">
+      <tw:videoVariants>
+        <tw:videoVariant url="https%3A%2F%2Fvideo.twimg.com%2Famplify_video%2F987654%2Fvid%2Favc1%2F640x360%2Flo.mp4" content_type="video/mp4" bit_rate="832000" />
+        <tw:videoVariant url="https%3A%2F%2Fvideo.twimg.com%2Famplify_video%2F987654%2Fvid%2Favc1%2F1280x720%2Fhi.mp4" content_type="video/mp4" bit_rate="2176000" />
+      </tw:videoVariants>
+    </vmap:VMAP>"""
+    respx.get(vmap_url).mock(return_value=httpx.Response(200, text=vmap_xml))
+
+    resp = auth_client.post("/api/parse", json={"text": f"https://x.com/ads/status/{tweet_id}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["content_kind_label"] == "X 卡片视频"
+    assert len(data["videos"]) == 2
+    assert data["videos"][0]["duration"] == 187.0
+    store = auth_client.app.state.token_store
+    top_res = store.get(data["videos"][0]["token"])
+    assert top_res is not None
+    assert top_res.url == "https://video.twimg.com/amplify_video/987654/vid/avc1/1280x720/hi.mp4"
+
+
+@respx.mock
+def test_parse_x_hls_only_registers_ytdlp_remux(auth_client):
+    tweet_id = "1903334445556667778"
+    hls_url = "https://video.twimg.com/ext_tw_video/555/pl/master.m3u8"
+    respx.get(f"https://api.fxtwitter.com/user/status/{tweet_id}").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "code": 200,
+                "tweet": {
+                    "text": "纯 HLS 视频",
+                    "author": {"name": "HLSUser", "screen_name": "user"},
+                    "media": {
+                        "videos": [
+                            {
+                                "type": "video",
+                                "thumbnail_url": "https://pbs.twimg.com/ext_tw_video_thumb/555/img/c.jpg",
+                                "duration": 95,
+                                "variants": [
+                                    {"url": hls_url, "content_type": "application/x-mpegURL"}
+                                ],
+                            }
+                        ]
+                    },
+                },
+            },
+        )
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": f"https://x.com/user/status/{tweet_id}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["videos"]) == 1
+    assert "HLS" in data["videos"][0]["label"]
+    store = auth_client.app.state.token_store
+    res = store.get(data["videos"][0]["token"])
+    assert res is not None
+    assert res.ytdlp_url == hls_url
+    assert res.ytdlp_merge_ext == "mp4"
+
+
+@respx.mock
+def test_parse_x_ytdlp_playlist_entries_and_hls_fallback(auth_client, monkeypatch: pytest.MonkeyPatch):
+    tweet_id = "1904445556667778889"
+    token = x_parser._compute_syndication_token(tweet_id)
+    respx.get(f"https://api.fxtwitter.com/pl/status/{tweet_id}").mock(return_value=httpx.Response(404))
+    respx.get(f"https://cdn.syndication.twimg.com/tweet-result?id={tweet_id}&lang=en&token={token}").mock(
+        return_value=httpx.Response(404)
+    )
+
+    monkeypatch.setattr(
+        x_parser,
+        "_extract_ytdlp_x",
+        lambda url, settings: {
+            "uploader": "PlaylistAuthor",
+            "description": "卡片列表视频",
+            "entries": [
+                {
+                    "webpage_url": url,
+                    "duration": 140,
+                    "thumbnail": "https://pbs.twimg.com/amplify_video_thumb/777/img/p.jpg",
+                    "formats": [
+                        {
+                            "format_id": "hls-1280",
+                            "url": "https://video.twimg.com/amplify_video/777/pl/1280x720.m3u8",
+                            "protocol": "m3u8_native",
+                            "ext": "mp4",
+                            "height": 720,
+                            "width": 1280,
+                            "tbr": 1800,
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+
+    resp = auth_client.post("/api/parse", json={"text": f"https://x.com/pl/status/{tweet_id}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["content_kind"] == "video"
+    assert len(data["videos"]) == 1
+    assert "720P (HLS)" in data["videos"][0]["label"]
+    store = auth_client.app.state.token_store
+    res = store.get(data["videos"][0]["token"])
+    assert res is not None
+    assert res.ytdlp_format == "hls-1280"
+    assert res.ytdlp_merge_ext == "mp4"
+

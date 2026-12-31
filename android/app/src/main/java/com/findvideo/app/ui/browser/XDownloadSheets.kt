@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.findvideo.app.data.model.XMediaEntry
 import com.findvideo.app.data.model.XVideoVariant
+import com.findvideo.app.data.network.XMediaResolver
 import com.findvideo.app.data.storage.FilenameGenerator
 import com.findvideo.app.ui.theme.FindBlue
 import com.findvideo.app.ui.theme.FindBlueSoft
@@ -67,23 +69,63 @@ import com.findvideo.app.ui.theme.FindBorder
 import com.findvideo.app.ui.theme.FindMuted
 
 /**
+ * Lightweight immediate loading sheet for resources that require async network resolution (Bilibili / VMAP / HLS).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DownloadLoadingBottomSheet(
+    message: String,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            CircularProgressIndicator(
+                color = FindBlue,
+                modifier = Modifier.size(32.dp),
+                strokeWidth = 3.dp
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFF334155)
+            )
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = FindMuted)
+            }
+        }
+    }
+}
+
+/**
  * Single video/GIF quality picker sheet aligned with Prototype 2 (02_x_video_quality_sheet.jpg), zero ads.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoQualityBottomSheet(
+    sheetId: Long = 0L,
     thumbnailUrl: String,
     durationMillis: Long,
     defaultFilename: String,
     variants: List<XVideoVariant>,
+    sizeMap: Map<String, Long> = emptyMap(),
     isVariantDownloaded: (XVideoVariant) -> Boolean = { false },
     onDismiss: () -> Unit,
     onDownload: (variant: XVideoVariant, filename: String) -> Unit
 ) {
-    var selectedIdx by remember(variants) {
+    var selectedIdx by remember(sheetId) {
         mutableStateOf(variants.indexOfFirst { !isVariantDownloaded(it) }.takeIf { it >= 0 } ?: 0)
     }
-    var filename by remember { mutableStateOf(defaultFilename) }
+    var filename by remember(sheetId) { mutableStateOf(defaultFilename) }
     var showRenameDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -191,9 +233,12 @@ fun VideoQualityBottomSheet(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 } else {
+                                    val resolvedSize = sizeMap[variant.url] ?: variant.sizeBytes
                                     Text(
-                                        text = variant.sizeBytes?.let { FilenameGenerator.formatBytes(it) }
-                                            ?: if (variant.bitrate > 0) "${variant.bitrate / 1000} kbps" else "MP4",
+                                        text = resolvedSize?.let { FilenameGenerator.formatBytes(it) }
+                                            ?: if (variant.bitrate > 0) "${variant.bitrate / 1000} kbps"
+                                            else if (XMediaResolver.isHlsUrl(variant.url)) "HLS"
+                                            else "MP4",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = FindMuted
                                     )
@@ -266,11 +311,13 @@ data class SelectableXItem(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MultiMediaSelectBottomSheet(
+    sheetId: Long = 0L,
     initialItems: List<SelectableXItem>,
+    sizeMap: Map<String, Long> = emptyMap(),
     onDismiss: () -> Unit,
     onDownloadSelected: (List<SelectableXItem>) -> Unit
 ) {
-    val items = remember(initialItems) { mutableStateListOf<SelectableXItem>().apply { addAll(initialItems) } }
+    val items = remember(sheetId) { mutableStateListOf<SelectableXItem>().apply { addAll(initialItems) } }
     var renameIndex by remember { mutableStateOf<Int?>(null) }
 
     val singleMode = items.size == 1
@@ -384,8 +431,10 @@ fun MultiMediaSelectBottomSheet(
                                         tint = FindMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
+                                    val targetUrl = item.entry.variants.firstOrNull()?.url ?: item.entry.url
+                                    val resolvedSize = sizeMap[targetUrl] ?: item.sizeBytes
                                     Text(
-                                        text = item.sizeBytes?.let { FilenameGenerator.formatBytes(it) }
+                                        text = resolvedSize?.let { FilenameGenerator.formatBytes(it) }
                                             ?: item.entry.ext.uppercase(),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = FindMuted

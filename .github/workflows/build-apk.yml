@@ -30,11 +30,17 @@ jobs:
       - name: Decode release keystore (optional)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         shell: bash
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release.keystore
             echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/release.keystore" >> "$GITHUB_ENV"
+            echo "Using stable keystore for both Debug and Release APKs:"
+            keytool -list -v -keystore android/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | grep -E "Alias name|SHA256:" || true
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. APKs will be signed with an ephemeral debug key, so future updates cannot install over older APKs without uninstalling first."
           fi
 
       - name: Build Debug & Release APKs
@@ -47,13 +53,13 @@ jobs:
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: FindVideo-v1.4.1-debug.apk
+          name: FindVideo-v1.5.0-debug.apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: FindVideo-v1.4.1-release.apk
+          name: FindVideo-v1.5.0-release.apk
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
