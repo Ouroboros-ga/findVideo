@@ -596,8 +596,7 @@ private fun MainRootScreen(
                     items = completedTasks,
                     dao = dao,
                     storageManager = app.storageManager,
-                    onShowMessage = ::showToast,
-                    onShowUndoMessage = ::showUndoToast
+                    onShowMessage = ::showToast
                 )
             }
         }
