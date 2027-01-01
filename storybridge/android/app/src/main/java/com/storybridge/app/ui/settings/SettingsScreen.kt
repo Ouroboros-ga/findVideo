@@ -93,6 +93,48 @@ fun SettingsScreen(
             }
         }
 
+        // Offline Cache & Reader (placed right under Account for immediate offline access)
+        Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("离线缓存与本地阅读", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Room 本地分区缓存 · 断网自动切换只读保护",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CacheStatChip("世界书", state.worldbooks.size, Modifier.weight(1f))
+                    CacheStatChip("角色卡", state.characters.size, Modifier.weight(1f))
+                    CacheStatChip("剧本", state.scripts.size, Modifier.weight(1f))
+                    CacheStatChip("章节", state.novelChapters.size, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            viewModel.refreshAssets()
+                            viewModel.syncOfflineNovels()
+                        },
+                        enabled = !state.isOfflineReadOnly && !state.isBusy,
+                        modifier = Modifier.testTag("sync_offline_btn"),
+                    ) {
+                        Text(if (state.isBusy) "同步中..." else "同步离线缓存")
+                    }
+                    OutlinedButton(onClick = onOpenOfflineReader) {
+                        Text("离线阅读器")
+                    }
+                }
+                TextButton(
+                    onClick = { showClearCacheConfirm = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("清空当前账号本地缓存")
+                }
+            }
+        }
+
         // Model Pool & Preferences (new-api)
         Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -151,48 +193,6 @@ fun SettingsScreen(
                             Text("new-api 后台")
                         }
                     }
-                }
-            }
-        }
-
-        // Offline Cache & Reader
-        Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("离线缓存与本地阅读", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Room 本地分区缓存 · 断网自动切换只读保护",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CacheStatChip("世界书", state.worldbooks.size, Modifier.weight(1f))
-                    CacheStatChip("角色卡", state.characters.size, Modifier.weight(1f))
-                    CacheStatChip("剧本", state.scripts.size, Modifier.weight(1f))
-                    CacheStatChip("章节", state.novelChapters.size, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            viewModel.refreshAssets()
-                            viewModel.syncOfflineNovels()
-                        },
-                        enabled = !state.isOfflineReadOnly && !state.isBusy,
-                        modifier = Modifier.testTag("sync_offline_btn"),
-                    ) {
-                        Text(if (state.isBusy) "同步中..." else "同步离线缓存")
-                    }
-                    OutlinedButton(onClick = onOpenOfflineReader) {
-                        Text("离线阅读器")
-                    }
-                }
-                TextButton(
-                    onClick = { showClearCacheConfirm = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text("清空当前账号本地缓存")
                 }
             }
         }

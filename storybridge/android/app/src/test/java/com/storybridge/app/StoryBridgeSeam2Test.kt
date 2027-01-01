@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.storybridge.app.data.local.AppPrivateAuthStore
 import com.storybridge.app.data.local.AvatarDiskCache
@@ -219,8 +220,11 @@ class StoryBridgeSeam2Test {
         composeRule.onNodeWithTag("open_workflow_btn").assertIsNotEnabled()
 
         // Open Offline Reader from Settings -> renders cached chapter text and supports next chapter navigation
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            offlineVm.state.value.novelChapters.isNotEmpty()
+        }
         composeRule.onNodeWithText("账号与设置").performClick()
-        composeRule.onNodeWithText("离线阅读器").performClick()
+        composeRule.onNodeWithText("离线阅读器").performScrollTo().performClick()
         composeRule.onNodeWithTag("offline_chapter_item_chap-1").performClick()
         composeRule.onNodeWithText("雨点砸在穹顶玻璃上，离线阅读器正文渲染正常。").assertIsDisplayed()
         composeRule.onNodeWithText("下一章").performClick()
