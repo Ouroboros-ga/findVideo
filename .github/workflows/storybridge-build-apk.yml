@@ -75,6 +75,27 @@ jobs:
             done
           fi
 
+      - name: Ensure Android SDK CMake 3.10.2 for flutter_live2d
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "cmake;3.10.2.4988404" || true
+          fi
+          if [ ! -d "$SDK_ROOT/cmake/3.10.2.4988404" ]; then
+            CMAKE_VER="$(ls -1 "$SDK_ROOT/cmake" 2>/dev/null | sort -V | tail -n1 || true)"
+            echo "CMake 3.10.2 not installed; falling back to SDK CMake '${CMAKE_VER}'"
+            if [ -n "$CMAKE_VER" ] && [ -d "$HOME/.pub-cache/git" ]; then
+              grep -rl 'version = "3\.10\.2"' "$HOME/.pub-cache/git" --include="build.gradle.kts" 2>/dev/null | while read -r f; do
+                echo "Patching CMake version in $f -> $CMAKE_VER"
+                sed -i "s/version = \"3\.10\.2\"/version = \"${CMAKE_VER}\"/g" "$f"
+              done
+            fi
+          else
+            echo "Verified CMake 3.10.2.4988404 is installed in $SDK_ROOT/cmake/3.10.2.4988404"
+          fi
+
       - name: Remove dev-only Android plugin registrations
         run: |
           if [ -f .flutter-plugins-dependencies ] && [ -f android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java ]; then
