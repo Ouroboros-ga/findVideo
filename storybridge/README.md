@@ -57,8 +57,17 @@ gradle -p storybridge/android assembleNovelDebug assembleTavernDebug --no-daemon
 ```
 在 Android 模拟器中连接本机 `start-local.ps1` 时，API 地址默认已配置为 `http://10.0.2.2:8080`。
 
-### 4. 生产部署参考（云服务器 Docker + Caddy）
-见 [`deploy/docker-compose.yml`](deploy/docker-compose.yml)、[`deploy/Caddyfile`](deploy/Caddyfile) 与 [`deploy/init-postgres.sql`](deploy/init-postgres.sql)：
-- 所有内部容器仅运行在 Docker 私有网络，仅 Caddy 暴露 80/443 自动 HTTPS。
-- 根路径子域名拆分：`api.<domain>`、`tavern.<domain>`、`novel.<domain>`、`llm.<domain>`。
-- 启动后通过 `docker compose exec story-bridge uv run python -m story_bridge.cli provision ...` 预置 1～3 号固定槽位账号。
+### 4. 生产部署参考（2C2G 单槽位默认 + 可选多槽位扩展）
+见 [`deploy/docker-compose.yml`](deploy/docker-compose.yml)、[`deploy/.env.prod.example`](deploy/.env.prod.example)、[`deploy/Caddyfile`](deploy/Caddyfile) 与 [`deploy/init-postgres.sql`](deploy/init-postgres.sql)：
+- **2C2G 默认单槽位启动**（常驻约 1.0 GB，建议主机开启 2 GB Swap）：
+  ```bash
+  cd storybridge/deploy
+  cp .env.prod.example .env   # 填入域名与强随机密钥
+  docker compose up -d
+  ```
+- **未来升级 2C4G / 4C8G 扩展 2~3 号隔离槽位**：
+  ```bash
+  docker compose --profile multi-slot up -d
+  ```
+- 所有内部容器仅运行在 Docker 私有网络，仅 Caddy 暴露 80/443 自动 HTTPS；根路径子域名拆分：`api.<domain>`、`tavern.<domain>`、`novel.<domain>`、`llm.<domain>`。
+- 启动后通过 `docker compose exec story-bridge uv run python -m story_bridge.cli provision --slot 1 ...` 预置 1 号固定槽位账号。
