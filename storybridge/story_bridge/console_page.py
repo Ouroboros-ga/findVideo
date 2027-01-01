@@ -1,6 +1,6 @@
 """Zero-dependency, secure web control panel for StoryBridge served at GET /."""
 
-LOCAL_CONSOLE_HTML = """<!doctype html>
+LOCAL_CONSOLE_HTML = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
@@ -755,7 +755,7 @@ function renderProbedChips() {
   const selected = new Set(parseModelsInput());
   const filtered = state.probedModels.filter((m) => !q || m.toLowerCase().includes(q));
   $("probedModelsList").innerHTML = filtered.slice(0, 120).map((m) =>
-    `<span class="chip ${selected.has(m) ? "active" : ""}" onclick="toggleModelChip('${escapeHtml(m).replace(/'/g, "\\'")}')">${selected.has(m) ? "✓ " : "+ "}${escapeHtml(m)}</span>`
+    `<span class="chip ${selected.has(m) ? "active" : ""}" data-model="${escapeHtml(m)}" onclick="toggleModelChip(this.dataset.model)">${selected.has(m) ? "✓ " : "+ "}${escapeHtml(m)}</span>`
   ).join("") || `<span class="muted">无匹配模型</span>`;
 }
 
@@ -865,7 +865,7 @@ async function loadProviders() {
             <button class="btn-ghost btn-sm" onclick="chatTestProvider('${p.id}')">⚡ 对话真测</button>
             <button class="btn-ghost btn-sm" onclick="toggleProvider('${p.id}', ${!p.enabled})">${p.enabled ? "停用" : "启用"}</button>
             <button class="btn-ghost btn-sm" onclick="editProviderById('${p.id}')">编辑</button>
-            <button class="btn-danger btn-sm" onclick="deleteProvider('${p.id}', '${escapeHtml(p.name).replace(/'/g, "\\'")}')">删除</button>
+            <button class="btn-danger btn-sm" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" onclick="deleteProvider(this.dataset.id, this.dataset.name)">删除</button>
           </div>
         </div>
         <div class="muted" style="margin-bottom:6px">

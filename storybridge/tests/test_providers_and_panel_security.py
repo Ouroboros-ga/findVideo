@@ -244,11 +244,12 @@ async def test_panel_access_code_rate_limit_and_disable_docs(tmp_path: Path) -> 
         assert (await c.get("/docs")).status_code == 404
         assert (await c.get("/openapi.json")).status_code == 404
 
-        # Security headers on panel root
+        # Security headers on panel root and valid JS syntax check (no broken regex newlines)
         root = await c.get("/")
         assert root.status_code == 200
         assert root.headers.get("x-frame-options") == "DENY"
         assert root.headers.get("x-content-type-options") == "nosniff"
+        assert "/[,\\n]+/" in root.text
 
         # Panel config indicates access code is required without leaking it
         cfg = (await c.get("/api/auth/panel-config")).json()
