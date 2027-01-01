@@ -40,7 +40,12 @@ def _rewrite_path_for_prefix(path: str, prefix: str) -> str:
 
 def _build_subpath_shim(prefix: str) -> str:
     prefix_js = json.dumps(prefix)
+    importmap_json = json.dumps(
+        {"imports": {f"{prefix}/": f"{prefix}/", "/": f"{prefix}/"}},
+        separators=(",", ":"),
+    )
     return (
+        f'<script type="importmap" data-sb-importmap="1">{importmap_json}</script>'
         '<script data-sb-subpath-shim="1">'
         "(function(){"
         f"var P={prefix_js},PS=P+'/';"

@@ -308,11 +308,12 @@ async def test_subpath_proxy_rewrites_tavern_html_css_redirects_and_login_js(
         assert redir.status_code == 302
         assert redir.headers["location"] == "/tavern/login"
 
-        # HTML rewrites <base href="/">, root-relative src/href, and injects runtime shim
+        # HTML rewrites <base href="/">, root-relative src/href, and injects importmap + runtime shim
         html = await api_client.get("/tavern/")
         assert html.status_code == 200
         assert '<base href="/tavern/">' in html.text
         assert 'src="/tavern/img/logo.png"' in html.text
+        assert '<script type="importmap" data-sb-importmap="1">{"imports":{"/tavern/":"/tavern/","/":"/tavern/"}}</script>' in html.text
         assert 'data-sb-subpath-shim="1"' in html.text
 
         # CSS rewrites root-relative url('/...') without touching external https:// URLs
