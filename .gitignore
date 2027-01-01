@@ -9,7 +9,9 @@ dist/
 build/
 
 # Runtime data
-data/
+/data/
+storybridge/data/
+findvideo/data/
 
 # Android / Gradle
 .gradle/

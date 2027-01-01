@@ -1,0 +1,33 @@
+name: StoryBridge - Backend CI
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'storybridge/story_bridge/**'
+      - 'storybridge/tests/**'
+      - 'storybridge/pyproject.toml'
+      - '.github/workflows/storybridge-ci-backend.yml'
+  pull_request:
+    paths:
+      - 'storybridge/story_bridge/**'
+      - 'storybridge/tests/**'
+      - 'storybridge/pyproject.toml'
+      - '.github/workflows/storybridge-ci-backend.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: storybridge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync
+      - name: Run Seam 1 integration tests
+        run: uv run pytest -v

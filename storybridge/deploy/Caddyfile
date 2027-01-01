@@ -1,0 +1,45 @@
+# StoryBridge Production Caddyfile (Automatic HTTPS + Root-Path Subdomains)
+# Replace {$SB_DOMAIN} with your own domain (e.g. example.com)
+
+api.{$SB_DOMAIN} {
+    reverse_proxy story-bridge:8080 {
+        flush_interval -1
+    }
+}
+
+tavern.{$SB_DOMAIN} {
+    # Same-origin SSO callback handled by story-bridge to set SillyTavern session cookies
+    handle /sso/tavern/* {
+        reverse_proxy story-bridge:8080
+    }
+    # All other traffic transparently proxied to SillyTavern (preserves Host, Cookie, CSRF, WebSocket, SSE)
+    handle {
+        reverse_proxy sillytavern:8000 {
+            flush_interval -1
+        }
+    }
+}
+
+novel.{$SB_DOMAIN} {
+    # Same-origin SSO callback + HMAC-signed slot cookie routing handled by story-bridge
+    handle /sso/novel/* {
+        reverse_proxy story-bridge:8080
+    }
+    handle /novel* {
+        reverse_proxy story-bridge:8080 {
+            flush_interval -1
+        }
+    }
+    handle {
+        rewrite * /novel{uri}
+        reverse_proxy story-bridge:8080 {
+            flush_interval -1
+        }
+    }
+}
+
+llm.{$SB_DOMAIN} {
+    reverse_proxy new-api:3000 {
+        flush_interval -1
+    }
+}

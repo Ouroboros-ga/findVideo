@@ -1,0 +1,51 @@
+name: StoryBridge - Build Dual Android APKs
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'storybridge/android/**'
+      - '.github/workflows/storybridge-build-apk.yml'
+  pull_request:
+    paths:
+      - 'storybridge/android/**'
+      - '.github/workflows/storybridge-build-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run Seam 2 Android tests (both flavors)
+        run: gradle -p storybridge/android testNovelDebugUnitTest testTavernDebugUnitTest --no-daemon
+
+      - name: Build Novel & Tavern Debug APKs
+        run: gradle -p storybridge/android assembleNovelDebug assembleTavernDebug --no-daemon
+
+      - name: Upload Novel Workshop APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: StoryBridge-Novel-v0.1.0-debug.apk
+          path: storybridge/android/app/build/outputs/apk/novel/debug/app-novel-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Private Tavern APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: StoryBridge-Tavern-v0.1.0-debug.apk
+          path: storybridge/android/app/build/outputs/apk/tavern/debug/app-tavern-debug.apk
+          if-no-files-found: error

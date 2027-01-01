@@ -1,0 +1,155 @@
+# StoryBridge Production Stack:
+# Caddy + new-api + SillyTavern + 3x Slot-Isolated MuMuAINovel + PostgreSQL (3 DBs/Users) + story-bridge
+# All internal services stay strictly on the private Docker network; only Caddy exposes 80/443.
+
+networks:
+  storybridge_internal:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:
+  new_api_data:
+  st_data:
+  st_config:
+  mumu_slot1_data:
+  mumu_slot2_data:
+  mumu_slot3_data:
+  storybridge_data:
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SB_DOMAIN: ${SB_DOMAIN:-example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - storybridge_internal
+    depends_on:
+      - story-bridge
+      - sillytavern
+      - new-api
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPER_PASSWORD:-change_me_pg_root}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-init-slots.sql:ro
+    networks:
+      - storybridge_internal
+
+  new-api:
+    image: calciumion/new-api:latest
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      SESSION_SECRET: ${NEW_API_SESSION_SECRET:-change_me_new_api_secret}
+    volumes:
+      - new_api_data:/data
+    networks:
+      - storybridge_internal
+
+  sillytavern:
+    image: ghcr.io/sillytavern/sillytavern:latest
+    restart: unless-stopped
+    environment:
+      # Enable multi-user isolation, discreet login (hide user list), disable session timeout, keep CSRF enabled
+      SILLYTAVERN_ENABLEUSERACCOUNTS: "true"
+      SILLYTAVERN_ENABLEDISCREETLOGIN: "true"
+      SILLYTAVERN_SESSIONTIMEOUT: "-1"
+      SILLYTAVERN_DISABLECSRFPROTECTION: "false"
+    volumes:
+      - st_data:/home/node/app/data
+      - st_config:/home/node/app/config
+    networks:
+      - storybridge_internal
+
+  mumu-slot1:
+    image: ${MUMU_IMAGE:-mumuainovel:latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://mumu_slot1_user:${MUMU_SLOT1_DB_PASSWORD:-change_me_slot1_db_password}@postgres:5432/mumu_slot1
+      OPENAI_BASE_URL: http://new-api:3000/v1
+      SECURE_COOKIES: "true"
+    volumes:
+      - mumu_slot1_data:/app/data
+    networks:
+      - storybridge_internal
+    depends_on:
+      - postgres
+      - new-api
+
+  mumu-slot2:
+    image: ${MUMU_IMAGE:-mumuainovel:latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://mumu_slot2_user:${MUMU_SLOT2_DB_PASSWORD:-change_me_slot2_db_password}@postgres:5432/mumu_slot2
+      OPENAI_BASE_URL: http://new-api:3000/v1
+      SECURE_COOKIES: "true"
+    volumes:
+      - mumu_slot2_data:/app/data
+    networks:
+      - storybridge_internal
+    depends_on:
+      - postgres
+      - new-api
+
+  mumu-slot3:
+    image: ${MUMU_IMAGE:-mumuainovel:latest}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://mumu_slot3_user:${MUMU_SLOT3_DB_PASSWORD:-change_me_slot3_db_password}@postgres:5432/mumu_slot3
+      OPENAI_BASE_URL: http://new-api:3000/v1
+      SECURE_COOKIES: "true"
+    volumes:
+      - mumu_slot3_data:/app/data
+    networks:
+      - storybridge_internal
+    depends_on:
+      - postgres
+      - new-api
+
+  story-bridge:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SB_JWT_SECRET: ${SB_JWT_SECRET:-change_me_jwt_secret_32bytes}
+      SB_SLOT_COOKIE_SECRET: ${SB_SLOT_COOKIE_SECRET:-change_me_slot_cookie_secret}
+      SB_FERNET_KEY: ${SB_FERNET_KEY:-}
+      SB_DB_PATH: /app/data/story_bridge.db
+      SB_AVATAR_DIR: /app/data/avatars
+      SB_ST_DATA_ROOT: /st_data
+      SB_SILLYTAVERN_URL: http://sillytavern:8000
+      SB_MUMU_SLOT_1_URL: http://mumu-slot1:8000
+      SB_MUMU_SLOT_2_URL: http://mumu-slot2:8000
+      SB_MUMU_SLOT_3_URL: http://mumu-slot3:8000
+      SB_NEW_API_URL: http://new-api:3000
+      SB_COOKIE_SECURE: "true"
+      SB_TAVERN_PUBLIC_BASE_URL: https://tavern.${SB_DOMAIN:-example.com}
+      SB_NOVEL_PUBLIC_BASE_URL: https://novel.${SB_DOMAIN:-example.com}
+      SB_NEW_API_ADMIN_URL: https://llm.${SB_DOMAIN:-example.com}
+    volumes:
+      - storybridge_data:/app/data
+      - st_data:/st_data
+    networks:
+      - storybridge_internal
+    depends_on:
+      - sillytavern
+      - new-api
+      - mumu-slot1
+      - mumu-slot2
+      - mumu-slot3
