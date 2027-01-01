@@ -1,20 +1,22 @@
+# Python
 .venv/
 .env
-/data/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 *.egg-info/
-/dist/
-/build/
+dist/
+build/
+
+# Runtime data
+data/
 
 # Android / Gradle
-android/.gradle/
+.gradle/
 android/build/
 android/app/build/
-android/local.properties
-android/.idea/
+local.properties
+.idea/
 *.keystore
 *.jks
 *.apk
-

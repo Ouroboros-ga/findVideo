@@ -1,9 +1,15 @@
-name: Build Android APK
+name: FindVideo - Build Android APK
 
 on:
   push:
     branches: [ main, master ]
+    paths:
+      - 'findvideo/android/**'
+      - '.github/workflows/findvideo-build-apk.yml'
   pull_request:
+    paths:
+      - 'findvideo/android/**'
+      - '.github/workflows/findvideo-build-apk.yml'
   workflow_dispatch:
 
 jobs:
@@ -25,7 +31,7 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Run Android unit tests
-        run: gradle -p android testDebugUnitTest --no-daemon
+        run: gradle -p findvideo/android testDebugUnitTest --no-daemon
 
       - name: Decode release keystore (optional)
         env:
@@ -35,10 +41,10 @@ jobs:
         shell: bash
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release.keystore
-            echo "ANDROID_KEYSTORE_PATH=$(pwd)/android/release.keystore" >> "$GITHUB_ENV"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > findvideo/android/release.keystore
+            echo "ANDROID_KEYSTORE_PATH=$(pwd)/findvideo/android/release.keystore" >> "$GITHUB_ENV"
             echo "Using stable keystore for both Debug and Release APKs:"
-            keytool -list -v -keystore android/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | grep -E "Alias name|SHA256:" || true
+            keytool -list -v -keystore findvideo/android/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | grep -E "Alias name|SHA256:" || true
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. APKs will be signed with an ephemeral debug key, so future updates cannot install over older APKs without uninstalling first."
           fi
@@ -48,18 +54,18 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle -p android assembleDebug assembleRelease --no-daemon
+        run: gradle -p findvideo/android assembleDebug assembleRelease --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: FindVideo-v1.5.0-debug.apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: findvideo/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: FindVideo-v1.5.0-release.apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: findvideo/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
