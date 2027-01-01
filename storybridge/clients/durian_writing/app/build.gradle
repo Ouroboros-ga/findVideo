@@ -1,0 +1,121 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// 安装标记覆盖分层清单和写作桥，避免 APK 更新后误用旧脚本。
+def runtimeAssets = file('src/main/assets')
+def bridgeFiles = fileTree(new File(runtimeAssets, 'bridge')).files.sort { it.name }
+def revision = java.security.MessageDigest.getInstance('SHA-256')
+([new File(runtimeAssets, 'linux/manifest.json'),
+  file('../runtime/tawcroot/SHA256SUMS')] + bridgeFiles).each { revision.update(it.bytes) }
+def runtimeId = revision.digest().encodeHex().toString()
+
+// APK 必须同时包含共享层和两种 ABI，缺包、旧格式或摘要不符时不允许出包。
+def linuxDir = new File(runtimeAssets, 'linux')
+def verifyRuntime = tasks.register('verifyRuntime') {
+    inputs.dir(linuxDir)
+    inputs.dir(file('src/main/jniLibs'))
+    inputs.file(file('../runtime/tawcroot/SHA256SUMS'))
+    doLast {
+        def manifest = new groovy.json.JsonSlurper().parse(new File(linuxDir, 'manifest.json'))
+        def verify = { f, expected ->
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            if (f.isFile()) f.withInputStream { input ->
+                new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+            }
+            if (digest.digest().encodeHex().toString() != expected) throw new GradleException("Runtime checksum mismatch: $f")
+        }
+        if (manifest.schema != 3) throw new GradleException('Run python runtime/build_linux.py --cache runtime/.cache')
+        ['linux', 'linux-arm64-v8a', 'linux-x86_64'].each { name ->
+            verify(new File(linuxDir, name + '.zip'), manifest.layers[name].sha256)
+        }
+        file('../runtime/tawcroot/SHA256SUMS').eachLine { line ->
+            def (hash, path) = line.tokenize()
+            verify(file('src/main/jniLibs/' + path), hash)
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn verifyRuntime }
+
+android {
+    namespace = 'com.liulian.writing'
+    compileSdk = 37
+    def envKeystorePath = System.getenv('ANDROID_KEYSTORE_PATH')
+    def releaseKeystore = (envKeystorePath != null && !envKeystorePath.trim().isEmpty()) ? file(envKeystorePath) : null
+    def hasReleaseKeystore = releaseKeystore != null && releaseKeystore.exists()
+    def ciVersionCode = project.hasProperty('storybridgeVersionCode') ? project.property('storybridgeVersionCode').toString().toInteger() : 62
+    defaultConfig {
+        applicationId = 'com.storybridge.novel'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = ciVersionCode
+        versionName = '1.0.2'
+        buildConfigField 'String', 'RUNTIME_ID', "\"${runtimeId}\""
+        buildConfigField 'long', 'BRIDGE_BYTES', "${bridgeFiles.sum { it.length() }}L"
+        testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile releaseKeystore
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: (System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: '')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            debuggable = false
+            signingConfig = hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    if (project.hasProperty('isolatedEngineTest')) {
+        buildTypes.debug.applicationIdSuffix = '.testengine'
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += ['zip'] }
+    androidResources.ignoreAssetsPatterns.addAll(['runtime', 'npm-0.zip', 'npm-1.zip', 'agent.js'])
+    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.excludes += ['**/libnovel_*.so']
+    packaging.jniLibs.keepDebugSymbols += ['**/libtawcroot.so']
+    packaging { resources.excludes += ['/META-INF/{AL2.0,LGPL2.1}'] }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2026.09.00')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.11.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jsoup:jsoup:1.21.2'
+    implementation('com.google.code.gson:gson:2.11.0') { transitive = false }
+    compileOnly 'com.google.errorprone:error_prone_annotations:2.36.0'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation('com.journeyapps:zxing-android-embedded:4.3.0') { transitive = false }
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    testImplementation 'org.json:json:20250517'
+    testImplementation 'io.github.dokar3:quickjs-kt-jvm:1.1.3'
+}

@@ -313,6 +313,23 @@ async def get_gateway_key(
     )
 
 
+@router.post("/api/providers/gateway-key/reveal", response_model=GatewayKeyOut)
+async def reveal_gateway_key(
+    request: Request,
+    account: dict[str, Any] = Depends(get_current_account),
+    services: AppServices = Depends(get_services),
+) -> GatewayKeyOut:
+    full_key, preview, updated_at = ensure_gateway_key(services.db, services.secrets, account["id"], rotate=False)
+    base = _public_base_url(request)
+    return GatewayKeyOut(
+        has_key=True,
+        key_preview=preview,
+        full_key=full_key,
+        openai_base_url=f"{base}/v1",
+        updated_at=updated_at,
+    )
+
+
 @router.post("/api/providers/gateway-key/rotate", response_model=GatewayKeyOut)
 async def rotate_gateway_key(
     request: Request,

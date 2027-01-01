@@ -1,0 +1,365 @@
+package com.liulian.writing
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == AgentTransferService.SHOW_CHAT) vm.showAgent = true
+    }
+
+    private val vm by lazy {
+        (application as? WritingApplication)?.notebook ?: androidx.lifecycle.ViewModelProvider(
+            this, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application),
+        )[Notebook::class.java]
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == AgentTransferService.SHOW_CHAT) vm.showAgent = true
+        scheduleRadar(applicationContext)
+        scheduleDailyBackup(applicationContext)
+        setContent {
+            val theme = InkTheme.fromId(vm.library.theme).resolve(isSystemInDarkTheme())
+            val night = theme.night
+            LaunchedEffect(night) {
+                val style = if (night) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x55172820)
+                enableEdgeToEdge(style, style)
+            }
+            WritingAtmosphere(vm.atmosphere) {
+                PaperInk(theme) { PaperInteractions(vm.workspace.haptics) { Workspace(vm) } }
+            }
+        }
+    }
+}
+
+@Composable fun Orb(icon: ImageVector, label: String, click: () -> Unit) = MistIcon(icon, label, click = click)
+
+@Composable
+fun ActionLine(icon: ImageVector, label: String, info: String = "", action: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = action)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(32.dp).padding(5.dp), tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text(label, fontWeight = FontWeight.Medium)
+            if (info.isNotEmpty())
+                Text(
+                    info,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+        }
+        Icon(InkIcon.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+    }
+}
+
+enum class Page(val tab: Boolean = false) {
+    Books(true),
+    Chat(true),
+    Workshop(true),
+    Profile(true),
+    Materials(true),
+    Catalog,
+    ChapterPlans,
+    ChapterTrash,
+    Editor,
+    Settings,
+    Models,
+    Engine,
+    Market,
+    Artwork,
+    Cover,
+    Workflow,
+    Extensions,
+    Stats,
+    RecycleBin,
+    EditProfile,
+    Atlas,
+    Study,
+    Memory,
+    StoryBridge,
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun Workspace(vm: Notebook) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(vm) { vm.notices.collect { snackbar.showSnackbar(it) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.save(now = true) }
+    if (!vm.ready) {
+        if (vm.loadError)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("书库读取失败，原文件未被覆盖")
+                TextButton(onClick = vm::reload) { Text("重新读取") }
+            }
+        else CircularProgressIndicator()
+        return
+    }
+    HarnessDialog(vm)
+    vm.harness.approval?.let { ConfirmMcp(it) }
+    val focus = LocalFocusManager.current
+    val tabs = rememberSaveableStateHolder()
+    var stack by rememberSaveable { mutableStateOf<List<Page>>(listOf(Page.Books)) }
+    val page = stack.last()
+    // 标签只跟随本次作品浏览：打开子页时保留，作品出栈后再进则从章节开始。
+    var catalogTab by rememberSaveable(vm.book.id, Page.Catalog in stack) { mutableIntStateOf(0) }
+    var memoId by rememberSaveable(vm.book.id) { mutableStateOf<String?>(null) }
+    var chapterMemo by rememberSaveable(vm.book.id) { mutableStateOf(false) }
+    val memo = if (page == Page.Materials) memoId?.let { vm.book.findMemo(it, chapterMemo) } else null
+    var sheet by rememberSaveable { mutableStateOf("") }
+    val open: (Page) -> Unit = { destination ->
+        focus.clearFocus()
+        sheet = ""
+        val previous = stack.indexOf(destination)
+        stack =
+            when {
+                // 从聊天入口打开主对话而从写作工具进入时要保留返回位置
+                destination.tab && destination != Page.Chat && destination != Page.Materials -> listOf(destination)
+                previous >= 0 -> stack.take(previous + 1)
+                else -> stack + destination
+            }
+    }
+    val back: () -> Unit = {
+        focus.clearFocus()
+        sheet = ""
+        stack = if (stack.size > 1) stack.dropLast(1) else listOf(Page.Books)
+    }
+    LaunchedEffect(vm.showAgent) {
+        if (vm.showAgent) {
+            open(Page.Chat)
+            vm.showAgent = false
+        }
+    }
+    val ask: (String) -> Unit = { prompt ->
+        vm.ask(prompt)
+        open(Page.Chat)
+    }
+    val pickFile = rememberLauncherForActivityResult(OpenDocument()) { uri -> if (uri != null) vm.importFile(uri) }
+    var attachingTo by rememberSaveable { mutableStateOf("") }
+    var attachmentBook by rememberSaveable { mutableStateOf("") }
+    val attachment =
+        rememberLauncherForActivityResult(OpenDocument()) { uri ->
+            if (uri != null) vm.pickAttachment(uri, attachmentBook, attachingTo)
+        }
+    val download = rememberLauncherForActivityResult(CreateDocument("application/octet-stream"), vm::saveAttachment)
+    val txt = rememberLauncherForActivityResult(CreateDocument("text/plain"), vm::exportFile)
+    val chapters = rememberLauncherForActivityResult(CreateDocument("application/zip"), vm::exportFile)
+    val markdown = rememberLauncherForActivityResult(CreateDocument("text/markdown"), vm::exportFile)
+    val json = rememberLauncherForActivityResult(CreateDocument("application/json"), vm::exportFile)
+    val export = { sheet = "export" }
+    val pick = {
+        sheet = ""
+        pickFile.launch(arrayOf("text/*", "application/epub+zip", "application/json", "application/octet-stream"))
+    }
+    BackHandler(page != Page.Books, onBack = back)
+    // 先铺满背景再给正文留出安全边距并限制行宽
+    val arrivalPage = stack.getOrNull(stack.lastIndex - 1)
+    SideEffect { vm.chatOrigin = arrivalPage }
+    val content: @Composable () -> Unit = {
+        if (page == Page.Editor) {
+            if (vm.paper.kind != PaperKind.Xuan) CompositionLocalProvider(LocalPaper provides vm.paper) { PagePaper() }
+            AtmosphereLayer()
+        }
+        // 只让新页面播放入场动画以免离开的编辑器继续接收输入
+        val arrived =
+            remember(page) { Animatable(if (android.animation.ValueAnimator.areAnimatorsEnabled()) 0f else 1f) }
+        LaunchedEffect(arrived) {
+            if (arrived.value < 1f) arrived.animateTo(1f, tween(170, easing = LinearOutSlowInEasing))
+        }
+        WritingDrawer(vm, page, open) { drawer ->
+            // 只有阅读纸面延伸到系统栏下，触控区域仍由 ReaderSheet 避让。
+            val fullLeaf = page == Page.Study && viewModel<StudySession>().reader.chapter != null
+            Column(
+                Modifier.fillMaxSize().then(if (fullLeaf) Modifier else Modifier.safeDrawingPadding().imePadding()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.weight(1f).then(if (fullLeaf) Modifier else Modifier.widthIn(max = 900.dp)).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    Column(
+                        Modifier.fillMaxSize().graphicsLayer {
+                            val remaining = 1f - arrived.value
+                            alpha = 1f - .36f * remaining
+                            translationY = 6.dp.toPx() * remaining
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (vm.saveError)
+                            TextButton(onClick = { vm.save(now = true) }) {
+                                Text("保存失败 · 请检查存储空间，点此重试", color = MaterialTheme.colorScheme.error)
+                            }
+                        when (page) {
+                            Page.Chat ->
+                                ChatPage(vm, if (stack.size > 1) back else null, open, { sheet = it }, drawer) { file ->
+                                    vm.fileToSave = file
+                                    download.launch(file.name)
+                                }
+                            Page.Editor ->
+                                CompositionLocalProvider(LocalPaper provides vm.paper, LocalNotebook provides vm) {
+                                    Editor(
+                                        vm.book,
+                                        vm.library.font,
+                                        vm::edit,
+                                        back,
+                                        ask,
+                                        { vm.save(vm.library.copy(font = it)) },
+                                        export,
+                                        vm.writingLog,
+                                        vm.library.daily,
+                                        sharedInput = vm.writingInput,
+                                    ) {
+                                        drawer(Sidebar.Chapters)
+                                    }
+                                }
+                            Page.Atlas -> key(vm.book.id) { AtlasPage(vm, back, open) }
+                            Page.Memory -> key(vm.book.id) { StoryMemoryPage(vm, back) }
+                            Page.StoryBridge -> StoryBridgePage(vm, back)
+                            Page.Study -> StudyPage(vm, back)
+                            Page.Models -> ModelPage(vm, back)
+                            Page.Artwork -> ArtSettings(vm, back)
+                            Page.Cover ->
+                                tabs.SaveableStateProvider("CoverStudio:${vm.book.id}") {
+                                    CoverStudio(vm, back) { open(Page.Artwork) }
+                                }
+                            Page.Workflow ->
+                                tabs.SaveableStateProvider(page.name) {
+                                    BookFlow(vm, back, { open(Page.Catalog) }, { open(Page.Models) })
+                                }
+                            Page.Engine -> EnginePage(vm, back, open)
+                            Page.Market -> MarketPage(vm, back)
+                            Page.Extensions -> ExtensionPage(vm, back)
+                            Page.Stats -> WritingStats(vm, back)
+                            Page.EditProfile -> EditProfile(vm, back)
+                            Page.RecycleBin -> RecycleBin(vm, back)
+                            Page.ChapterPlans -> ChapterPlansPage(vm, back)
+                            Page.ChapterTrash -> ChapterTrashPage(vm, back)
+                            Page.Settings -> tabs.SaveableStateProvider(page.name) { Settings(vm, back, open) }
+                            else ->
+                                tabs.SaveableStateProvider(
+                                    if (page == Page.Catalog) "Catalog:${vm.book.id}" else page.name
+                                ) {
+                                    when (page) {
+                                        Page.Books -> Books(vm, open, pick, export)
+                                        Page.Workshop -> Workshop(vm, open)
+                                        Page.Materials ->
+                                            Materials(vm, open, pick, if (stack.size > 1) back else null, memo) { id, linked ->
+                                                chapterMemo = linked
+                                                memoId = id
+                                            }
+                                        Page.Catalog ->
+                                            key(vm.book.id) {
+                                                Catalog(vm, back, open, ask, export, catalogTab, { catalogTab = it }) {
+                                                    drawer(Sidebar.Chapters)
+                                                }
+                                            }
+                                        Page.Profile -> Profile(vm, open, { sheet = "prompts" }) { sheet = "about" }
+                                    }
+                                }
+                        }
+                    }
+                    if (vm.importing) InkProgress(Modifier.fillMaxWidth())
+                    // 键盘弹出或草稿占了多行时回执也不能挡住发送按钮
+                    SnackbarHost(
+                        snackbar,
+                        Modifier.align(if (page == Page.Chat) Alignment.TopCenter else Alignment.BottomCenter)
+                            .padding(bottom = if (page == Page.Cover && !WindowInsets.isImeVisible) 66.dp else 0.dp),
+                    )
+                }
+                if (page.tab && stack.size == 1 && memo == null && !WindowInsets.isImeVisible)
+                    BottomMenu(page) { tab ->
+                        focus.clearFocus()
+                        stack = listOf(tab)
+                    }
+            }
+        }
+    }
+    content()
+    vm.incoming?.let { ImportPreview(vm, it, vm.backup) }
+    if (sheet == "chapterContext") ChapterContextPicker(vm) { sheet = "" }
+    else if (sheet == "reviewers") SubagentPanel(vm) { sheet = "" }
+    else if (sheet == "prompts") CardMenu(vm, CardKind.Prompt, { sheet = "" }) { open(Page.Chat) }
+    else if (sheet == "desk") WorkspaceOptions(vm) { sheet = "" }
+    else if (sheet.isNotEmpty())
+        InkSheet({ sheet = "" }) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 18.dp)
+            ) {
+                when (sheet) {
+                    "about" -> About()
+                    "export" -> {
+                        Text("导出《${vm.book.title}》", Modifier.padding(14.dp), fontWeight = FontWeight.Bold)
+                        ToolGrid {
+                            tile(InkIcon.FileText, "纯文本 TXT", "章节标题与正文") {
+                                sheet = ""
+                                vm.exporting = vm.book to ExportFormat.TXT
+                                txt.launch("${vm.book.title}.txt")
+                            }
+                            tile(InkIcon.NotebookText, "Markdown", "按章节合并为一份文稿") {
+                                sheet = ""
+                                vm.exporting = vm.book to ExportFormat.MARKDOWN
+                                markdown.launch("${vm.book.title}.md")
+                            }
+                            tile(InkIcon.FileArchive, "分章 Markdown", "每章一个文件，打包为 ZIP") {
+                                sheet = ""
+                                vm.exporting = vm.book to ExportFormat.CHAPTERS
+                                chapters.launch("${vm.book.title}.zip")
+                            }
+                            tile(InkIcon.Archive, "完整作品 JSON", "含历史版本、回收记录、对话、附件文本与提取片段，不含密钥和二进制原件") {
+                                sheet = ""
+                                vm.exporting = vm.book to ExportFormat.JSON
+                                json.launch("${vm.book.title}.json")
+                            }
+                        }
+                    }
+                    "models" -> ModelPicker(vm, { open(Page.Models) }) { sheet = "" }
+                    "context" -> {
+                        PaperHeader(actions = { EditorIcon(InkIcon.X, "关闭上下文") { sheet = "" } }) {
+                            Text("本轮上下文", style = MaterialTheme.typography.titleMedium)
+                        }
+                        ContextPanel(vm)
+                    }
+                    "tools" -> AgentToolsPanel(vm, { sheet = it }, open, pick) {
+                        sheet = ""
+                        attachmentBook = vm.book.id
+                        attachingTo = vm.book.chat.id
+                        attachment.launch(arrayOf("*/*"))
+                    }
+                }
+            }
+        }
+}

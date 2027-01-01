@@ -1,0 +1,9 @@
+{
+  "name": "novel-android-harness",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.3"
+  }
+}

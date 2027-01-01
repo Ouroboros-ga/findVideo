@@ -1,0 +1,67 @@
+{
+  "version": "0.1.18",
+  "buildNumber": 42,
+  "artifacts": {
+    "iosIpa": {
+      "path": "release/NativeTavern_v0.1.18+42.ipa",
+      "sha256": "7f2215cbdb19d831fdbf1090dfa437b05557f83dd7abbe4888c3cf51e529e88b",
+      "minimumOsVersion": "15.0",
+      "appStoreConnectDeliveryUuid": "4f605ce0-788a-4723-94b1-b0ce18dd65f6"
+    }
+  },
+  "testFlight": {
+    "buildId": "4f605ce0-788a-4723-94b1-b0ce18dd65f6",
+    "buildNumber": "42",
+    "processingState": "VALID",
+    "groupId": "27eaadc8-ef71-4521-bd36-2f3c0c7c38ee",
+    "groupName": "NativeTavern Internal Testing",
+    "internalBuildState": "IN_BETA_TESTING"
+  },
+  "appleStore": {
+    "status": "submitted for App Store review",
+    "appStoreVersionId": "bd669328-5013-4f39-a741-66233ce6b778",
+    "versionString": "1.2.15",
+    "buildId": "4f605ce0-788a-4723-94b1-b0ce18dd65f6",
+    "buildNumber": "42",
+    "releaseType": "AFTER_APPROVAL",
+    "metadataFile": "docs/releases/v1.2.15-app-store-metadata.json",
+    "whatsNewFile": "docs/releases/v1.2.15-app-store-whats-new.json",
+    "localizationCount": 17,
+    "localizationReadBackMismatchCount": 0,
+    "riskyMarketingTermMatches": 0,
+    "reviewNotesUpdated": true,
+    "reviewSubmissionId": "81de8dc6-1c40-41ab-839b-23c9f468196c",
+    "reviewSubmissionItemId": "ODFkZThkYzYtMWM0MC00MWFiLTgzOWItMjNjOWY0NjgxOTZjfDZ8ODkyOTMyOTcw",
+    "submittedDate": "2026-12-06T02:35:04.027Z",
+    "stateAtVerification": "WAITING_FOR_REVIEW",
+    "previousLiveVersion": "1.2.14 (build 41)",
+    "screenshotRemediation": {
+      "guideline": "1.1 - Safety - Objectionable Content",
+      "sourceDir": "ios_appstore_v1.2.15_safe",
+      "files": [
+        "01-characters.png",
+        "02-chat.png",
+        "03-live2d.png",
+        "04-data-bank.png",
+        "05-ai-config.png"
+      ],
+      "enUsIphone65SetId": "88cdd9de-db21-4a1c-a0ca-91b4d6c11086",
+      "enUsIpad129SetId": "e6d36e40-3fa9-49ff-9b92-f8136819a91e",
+      "zhHansIphone65SetId": "ba213f2c-bcb8-4029-afb1-96c75eaeafa7",
+      "zhHansIpad129SetId": "6f230b51-da40-4fa6-97f4-c53f3b6be641",
+      "removedOldPosterCount": 16
+    },
+    "keywordsRemediation": {
+      "guideline": "1.1 - Safety - Objectionable Content",
+      "reviewDate": "2026-11-28",
+      "affectedField": "keywords",
+      "revertedToBaseline": "docs/releases/v1.2.14-app-store-safety-metadata.json",
+      "revertedFields": [
+        "keywords",
+        "description"
+      ],
+      "localizationCount": 17,
+      "readBackMismatchCount": 0
+    }
+  }
+}

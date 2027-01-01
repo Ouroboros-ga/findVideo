@@ -183,7 +183,7 @@ async def test_probe_chat_test_and_openai_v1_gateway_param_merging(
     assert captured_bodies[-1]["temperature"] == pytest.approx(0.85)
     assert captured_bodies[-1]["top_p"] == pytest.approx(0.95)
 
-    # 4. Rotate OpenAI-compatible gateway key and call /v1/models & /v1/chat/completions
+    # 4. Reveal & rotate OpenAI-compatible gateway key and call /v1/models & /v1/chat/completions
     gw_get = (
         await api_client.get(
             "/api/providers/gateway-key",
@@ -191,9 +191,26 @@ async def test_probe_chat_test_and_openai_v1_gateway_param_merging(
         )
     ).json()
     assert gw_get["openai_base_url"] == "https://story.zsitai.xyz/v1"
+    assert gw_get["full_key"] == ""
+
+    # Unauthenticated reveal must be rejected
+    unauth_reveal = await api_client.post("/api/providers/gateway-key/reveal")
+    assert unauth_reveal.status_code == 401
+
+    # Authenticated reveal returns stable non-rotating sbk- key usable against /v1/models
+    reveal_headers = {**alice_h, "X-Forwarded-Proto": "https", "X-Forwarded-Host": "story.zsitai.xyz"}
+    gw_rev1 = (await api_client.post("/api/providers/gateway-key/reveal", headers=reveal_headers)).json()
+    gw_rev2 = (await api_client.post("/api/providers/gateway-key/reveal", headers=reveal_headers)).json()
+    assert gw_rev1["full_key"].startswith("sbk-")
+    assert gw_rev1["full_key"] == gw_rev2["full_key"]
+    assert gw_rev1["openai_base_url"] == "https://story.zsitai.xyz/v1"
+    v1_models_rev = await api_client.get("/v1/models", headers={"Authorization": f"Bearer {gw_rev1['full_key']}"})
+    assert v1_models_rev.status_code == 200
+    assert [m["id"] for m in v1_models_rev.json()["data"]] == ["gpt-4.1", "o3-mini"]
 
     gw = (await api_client.post("/api/providers/gateway-key/rotate", headers=alice_h)).json()
     assert gw["full_key"].startswith("sbk-")
+    assert gw["full_key"] != gw_rev1["full_key"]
     gw_h = {"Authorization": f"Bearer {gw['full_key']}"}
 
     v1_models = await api_client.get("/v1/models", headers=gw_h)

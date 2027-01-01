@@ -1,0 +1,27 @@
+{
+  "schema": 3,
+  "nodeVersion": "24.22.3",
+  "npmVersion": "11.19.1",
+  "dshVersion": "0.4.0-rc.2",
+  "ubuntuVersion": "24.04.5",
+  "layers": {
+    "linux": {
+      "asset": "linux.zip",
+      "sha256": "792f26a42dfa9f97f3cb8fc7073c518dac26566225b327f72f29af4f544a2fee",
+      "bytes": 92757295,
+      "uncompressedBytes": 311148638
+    },
+    "linux-x86_64": {
+      "asset": "linux-x86_64.zip",
+      "sha256": "9b805d12dd17d3b0f58b95378981e4591ee75e0e69b2e44af8f4f189c7999f50",
+      "bytes": 87020201,
+      "uncompressedBytes": 232631911
+    },
+    "linux-arm64-v8a": {
+      "asset": "linux-arm64-v8a.zip",
+      "sha256": "0efe9fa716aee475be9d5df287209eceeb70e5da32746161a2757ba9fdc6dfc6",
+      "bytes": 84633990,
+      "uncompressedBytes": 250822542
+    }
+  }
+}

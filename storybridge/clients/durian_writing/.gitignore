@@ -1,0 +1,87 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Local exports, environment settings and signing material
+/artifacts/
+.env
+.env.*
+.npmrc
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties
+__pycache__/
+
+# Android 构建产物与本机设置
+*.apk
+*.aar
+*.ap_
+*.aab
+*.dex
+*.class
+bin/
+gen/
+out/
+.gradle/
+.kotlin/
+build/
+local.properties
+proguard/
+.navigation/
+captures/
+*.iml
+.externalNativeBuild
+.cxx/
+
+# 构建、发布和检查工具的输出
+freeline.py
+freeline/
+freeline_project_description.json
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots
+fastlane/test_output
+fastlane/readme.md
+vcs.xml
+lint/intermediates/
+lint/generated/
+lint/outputs/
+lint/tmp/
+*.hprof
+
+# 离线包构建缓存、临时产物及旧版 Node 文件
+/app/src/main/assets/linux/*.part
+/runtime/.cache/
+/app/src/main/jniLibs/*/libnovel_node.so
+/app/src/main/jniLibs/*/libnovel_node.so.part
+
+# Large upstream binaries fetched automatically by fetch_upstream_assets.sh in CI
+app/src/main/assets/linux/linux.zip
+app/src/main/assets/linux/linux-arm64-v8a.zip
+app/src/main/assets/linux/linux-x86_64.zip
+app/src/main/res/font/lxgw_wenkai_gb_screen.ttf
+app/src/main/res/font/noto_serif_sc.ttf
