@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     novel_public_base_url: str = ""
     new_api_admin_url: str = ""
 
+    # Panel & login security hardening
+    panel_access_code: str = ""
+    show_demo_hints: bool = False
+    disable_docs: bool = False
+    login_max_attempts: int = 8
+    login_window_seconds: int = 300
+
     def resolved_fernet_key(self) -> bytes:
         if self.fernet_key.strip():
             return self.fernet_key.strip().encode("utf-8")

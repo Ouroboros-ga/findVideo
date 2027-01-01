@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from ..db import utcnow_iso
 from ..deps import AppServices, get_current_account, get_services
+from ..llm_gateway import collect_account_models, list_account_provider_rows
 from ..models import ModelItem, ModelListResponse, ModelPreferencesIn, ModelPreferencesOut
 
 router = APIRouter(tags=["models"])
@@ -16,7 +17,18 @@ async def list_available_models(
     account: dict[str, Any] = Depends(get_current_account),
     services: AppServices = Depends(get_services),
 ) -> ModelListResponse:
+    # 1. Prefer user-configured LLM providers in StoryBridge Panel (Scheme A)
+    provider_items = collect_account_models(services.db, account["id"])
+    has_any_provider = bool(list_account_provider_rows(services.db, account["id"], only_enabled=False))
+
     token = services.secrets.decrypt(account["new_api_token_enc"])
+    if provider_items or (has_any_provider and not token):
+        return ModelListResponse(models=provider_items)
+
+    # 2. Fallback to new-api if account has a configured new-api token
+    if not token:
+        return ModelListResponse(models=[])
+
     try:
         raw_models = await services.clients.new_api.list_models(token)
     except Exception as exc:

@@ -44,6 +44,36 @@ CREATE TABLE IF NOT EXISTS model_preferences (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS llm_providers (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    provider_type TEXT NOT NULL DEFAULT 'openai_compat',
+    base_url TEXT NOT NULL,
+    api_key_enc TEXT NOT NULL,
+    models_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    default_context_window INTEGER NOT NULL DEFAULT 128000,
+    default_max_tokens INTEGER NOT NULL DEFAULT 8192,
+    default_temperature REAL NOT NULL DEFAULT 0.8,
+    default_top_p REAL NOT NULL DEFAULT 0.95,
+    default_presence_penalty REAL NOT NULL DEFAULT 0.0,
+    default_frequency_penalty REAL NOT NULL DEFAULT 0.0,
+    timeout_seconds INTEGER NOT NULL DEFAULT 180,
+    extra_headers_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_llm_providers_account ON llm_providers(account_id);
+
+CREATE TABLE IF NOT EXISTS gateway_keys (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    key_hash TEXT NOT NULL,
+    key_enc TEXT NOT NULL,
+    key_preview TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS worldbooks (
     id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

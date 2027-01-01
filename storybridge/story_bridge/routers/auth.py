@@ -21,25 +21,108 @@ from ..models import (
 
 router = APIRouter(tags=["auth"])
 
+# Per-IP sliding window failed-login tracker for brute-force protection
+_LOGIN_FAILURES: dict[str, list[float]] = {}
 
-def _to_account_out(row: dict[str, Any], services: AppServices) -> AccountOut:
+
+def reset_login_rate_limits() -> None:
+    _LOGIN_FAILURES.clear()
+
+
+def _client_ip(request: Request) -> str:
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _check_login_rate_limit(ip: str, max_attempts: int, window_seconds: int) -> None:
+    now = time.time()
+    cutoff = now - window_seconds
+    recent = [ts for ts in _LOGIN_FAILURES.get(ip, []) if ts > cutoff]
+    if recent:
+        _LOGIN_FAILURES[ip] = recent
+    else:
+        _LOGIN_FAILURES.pop(ip, None)
+    if len(recent) >= max_attempts:
+        retry_after = max(1, int(recent[0] + window_seconds - now))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"登录失败次数过多，请 {retry_after} 秒后再试",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def _record_login_failure(ip: str) -> None:
+    _LOGIN_FAILURES.setdefault(ip, []).append(time.time())
+
+
+def _clear_login_failures(ip: str) -> None:
+    _LOGIN_FAILURES.pop(ip, None)
+
+
+def _resolve_public_url(template: str, request: Request) -> str:
+    if not template:
+        return ""
+    host = request.url.hostname or "127.0.0.1"
+    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    return template.replace("{scheme}", scheme).replace("{host}", host).rstrip("/")
+
+
+def _to_account_out(row: dict[str, Any], services: AppServices, request: Request) -> AccountOut:
     return AccountOut(
         id=row["id"],
         username=row["username"],
         display_name=row["display_name"],
         slot=row["slot"],
         st_handle=row["st_handle"],
-        new_api_admin_url=services.settings.new_api_admin_url,
+        new_api_admin_url=_resolve_public_url(services.settings.new_api_admin_url, request),
     )
 
 
+@router.get("/api/auth/panel-config")
+async def get_panel_config(services: AppServices = Depends(get_services)) -> dict[str, Any]:
+    return {
+        "require_access_code": bool(services.settings.panel_access_code.strip()),
+        "show_demo_hints": bool(services.settings.show_demo_hints),
+        "docs_enabled": not bool(services.settings.disable_docs),
+    }
+
+
 @router.post("/api/auth/login", response_model=TokenResponse)
-async def login(body: LoginRequest, services: AppServices = Depends(get_services)) -> TokenResponse:
+async def login(
+    body: LoginRequest,
+    request: Request,
+    services: AppServices = Depends(get_services),
+) -> TokenResponse:
+    ip = _client_ip(request)
+    _check_login_rate_limit(
+        ip,
+        services.settings.login_max_attempts,
+        services.settings.login_window_seconds,
+    )
+
+    expected_code = services.settings.panel_access_code.strip()
+    is_web_panel = request.headers.get("x-storybridge-panel", "").strip() == "1"
+    if expected_code and (is_web_panel or body.access_code or request.headers.get("x-panel-code")):
+        supplied_code = (body.access_code or request.headers.get("x-panel-code", "")).strip()
+        if not supplied_code or not secrets.compare_digest(supplied_code, expected_code):
+            _record_login_failure(ip)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="安全访问口令错误",
+            )
+
     with services.db.session() as conn:
         row = conn.execute("SELECT * FROM accounts WHERE username = ?", (body.username,)).fetchone()
     if not row or not verify_password(body.password, row["password_hash"]):
+        _record_login_failure(ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
 
+    _clear_login_failures(ip)
     account = dict(row)
     access = services.tokens.mint_access_token(account["id"], account["username"], account["slot"])
     refresh = services.tokens.mint_refresh_token(account["id"], account["username"], account["slot"])
@@ -47,12 +130,16 @@ async def login(body: LoginRequest, services: AppServices = Depends(get_services
         access_token=access,
         refresh_token=refresh,
         expires_in=services.settings.access_token_ttl_seconds,
-        account=_to_account_out(account, services),
+        account=_to_account_out(account, services, request),
     )
 
 
 @router.post("/api/auth/refresh", response_model=TokenResponse)
-async def refresh_token(body: RefreshRequest, services: AppServices = Depends(get_services)) -> TokenResponse:
+async def refresh_token(
+    body: RefreshRequest,
+    request: Request,
+    services: AppServices = Depends(get_services),
+) -> TokenResponse:
     try:
         payload = services.tokens.verify_jwt(body.refresh_token, expected_type="refresh")
     except jwt.InvalidTokenError as exc:
@@ -70,16 +157,17 @@ async def refresh_token(body: RefreshRequest, services: AppServices = Depends(ge
         access_token=access,
         refresh_token=refresh,
         expires_in=services.settings.access_token_ttl_seconds,
-        account=_to_account_out(account, services),
+        account=_to_account_out(account, services, request),
     )
 
 
 @router.get("/api/auth/me", response_model=AccountOut)
 async def me(
+    request: Request,
     account: dict[str, Any] = Depends(get_current_account),
     services: AppServices = Depends(get_services),
 ) -> AccountOut:
-    return _to_account_out(account, services)
+    return _to_account_out(account, services, request)
 
 
 @router.post("/api/sso/tickets", response_model=SsoTicketResponse)
@@ -104,11 +192,11 @@ async def create_sso_ticket(
 
     if body.target == "tavern" and services.settings.tavern_public_base_url:
         callback_path = f"/sso/tavern/callback?ticket={ticket}"
-        base = services.settings.tavern_public_base_url.rstrip("/")
+        base = _resolve_public_url(services.settings.tavern_public_base_url, request)
         callback_url = f"{base}{callback_path}"
     elif body.target == "novel" and services.settings.novel_public_base_url:
         callback_path = f"/sso/novel/callback?ticket={ticket}&redirect=/"
-        base = services.settings.novel_public_base_url.rstrip("/")
+        base = _resolve_public_url(services.settings.novel_public_base_url, request)
         callback_url = f"{base}{callback_path}"
     elif body.target == "tavern":
         callback_path = f"/sso/tavern/callback?ticket={ticket}&redirect=/tavern/"
@@ -199,4 +287,12 @@ async def novel_sso_callback(
         samesite="lax",
         path="/",
     )
+    mumu_password = services.secrets.decrypt(account["mumu_password_enc"])
+    mumu_cookies = await services.clients.mumu.login_local(
+        slot=int(account["slot"]),
+        username=str(account["mumu_username"]),
+        password=mumu_password,
+    )
+    for cookie_header in mumu_cookies:
+        resp.headers.append("set-cookie", cookie_header)
     return resp

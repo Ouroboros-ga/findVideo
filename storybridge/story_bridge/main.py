@@ -9,7 +9,7 @@ from .console_page import LOCAL_CONSOLE_HTML
 from .crypto import SecretBox, TokenManager
 from .db import Database
 from .deps import AppServices
-from .routers import assets, auth, models, proxy, sync_routes, workflows
+from .routers import assets, auth, models, providers, proxy, sync_routes, workflows
 from .sync import SyncEngine
 from .upstreams import UpstreamClients
 
@@ -33,10 +33,17 @@ def create_app(
     upstream_clients = clients or UpstreamClients.from_settings(cfg)
     sync_engine = SyncEngine(cfg, db, upstream_clients)
 
+    docs_url = None if cfg.disable_docs else "/docs"
+    redoc_url = None if cfg.disable_docs else "/redoc"
+    openapi_url = None if cfg.disable_docs else "/openapi.json"
+
     app = FastAPI(
         title="StoryBridge",
         version="0.1.0",
-        description="小说工坊 (MuMuAINovel) + 私密酒馆 (SillyTavern) 跨端资产枢纽与胶水服务",
+        description="小说工坊 (MuMuAINovel) + 私密酒馆 (SillyTavern) 跨端资产枢纽与模型配置中心",
+        docs_url=docs_url,
+        redoc_url=redoc_url,
+        openapi_url=openapi_url,
     )
     app.state.services = AppServices(
         settings=cfg,
@@ -57,7 +64,15 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def local_console() -> HTMLResponse:
-        return HTMLResponse(LOCAL_CONSOLE_HTML)
+        return HTMLResponse(
+            LOCAL_CONSOLE_HTML,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -65,6 +80,7 @@ def create_app(
 
     app.include_router(auth.router)
     app.include_router(models.router)
+    app.include_router(providers.router)
     app.include_router(assets.router)
     app.include_router(sync_routes.router)
     app.include_router(workflows.router)

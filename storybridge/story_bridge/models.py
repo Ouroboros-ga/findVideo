@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 class LoginRequest(BaseModel):
     username: str
     password: str
+    access_code: str = ""
 
 
 class RefreshRequest(BaseModel):
@@ -45,11 +46,98 @@ class SsoTicketResponse(BaseModel):
     callback_url: str
 
 
-# --- Models & Preferences ---
+# --- Models, Providers & Generation Defaults ---
+
+class GenerationParams(BaseModel):
+    context_window: int = Field(default=128000, ge=1024, le=4000000)
+    max_tokens: int = Field(default=8192, ge=0, le=200000)
+    temperature: float = Field(default=0.8, ge=0.0, le=2.0)
+    top_p: float = Field(default=0.95, ge=0.0, le=1.0)
+    presence_penalty: float = Field(default=0.0, ge=-2.0, le=2.0)
+    frequency_penalty: float = Field(default=0.0, ge=-2.0, le=2.0)
+    timeout_seconds: int = Field(default=180, ge=10, le=600)
+
+
+class LlmProviderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    provider_type: str = Field(default="openai_compat", max_length=40)
+    base_url: str = Field(min_length=1, max_length=300)
+    api_key: str = Field(min_length=1, max_length=500)
+    models: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    params: GenerationParams = Field(default_factory=GenerationParams)
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+
+
+class LlmProviderUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    provider_type: str | None = Field(default=None, max_length=40)
+    base_url: str | None = Field(default=None, min_length=1, max_length=300)
+    api_key: str | None = Field(default=None, max_length=500)
+    models: list[str] | None = None
+    enabled: bool | None = None
+    params: GenerationParams | None = None
+    extra_headers: dict[str, str] | None = None
+
+
+class LlmProviderOut(BaseModel):
+    id: str
+    name: str
+    provider_type: str
+    base_url: str
+    api_key_masked: str
+    has_api_key: bool
+    models: list[str]
+    enabled: bool
+    params: GenerationParams
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+    created_at: str
+    updated_at: str
+
+
+class LlmProviderProbeRequest(BaseModel):
+    provider_id: str | None = None
+    base_url: str = ""
+    api_key: str = ""
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+
+
+class LlmProviderProbeResponse(BaseModel):
+    ok: bool
+    latency_ms: int
+    models: list[str] = Field(default_factory=list)
+    message: str = ""
+
+
+class LlmProviderChatTestRequest(BaseModel):
+    model: str = ""
+    prompt: str = "请简短回复：连接正常"
+
+
+class LlmProviderChatTestResponse(BaseModel):
+    ok: bool
+    model: str
+    latency_ms: int
+    reply: str = ""
+    applied_params: dict[str, Any] = Field(default_factory=dict)
+    error: str = ""
+
+
+class GatewayKeyOut(BaseModel):
+    has_key: bool
+    key_preview: str = ""
+    full_key: str = ""
+    openai_base_url: str = ""
+    updated_at: str = ""
+
 
 class ModelItem(BaseModel):
     id: str
     owned_by: str = ""
+    provider_id: str = ""
+    context_window: int = 128000
+    max_tokens: int = 8192
+    temperature: float = 0.8
 
 
 class ModelListResponse(BaseModel):

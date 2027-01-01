@@ -202,6 +202,9 @@ services:
       SB_TAVERN_PUBLIC_BASE_URL: ${SB_TAVERN_PUBLIC_BASE_URL-}
       SB_NOVEL_PUBLIC_BASE_URL: ${SB_NOVEL_PUBLIC_BASE_URL-}
       SB_NEW_API_ADMIN_URL: ${SB_NEW_API_ADMIN_URL-}
+      SB_PANEL_ACCESS_CODE: ${SB_PANEL_ACCESS_CODE-}
+      SB_DISABLE_DOCS: ${SB_DISABLE_DOCS:-true}
+      SB_SHOW_DEMO_HINTS: ${SB_SHOW_DEMO_HINTS:-false}
     volumes:
       - storybridge_data:/app/data
       - st_data:/st_data

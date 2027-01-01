@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from ..deps import AppServices, get_current_account, get_services
+from ..llm_gateway import chat_completion_via_provider, resolve_provider_for_model
 from ..models import (
     NovelToTavernRequest,
     NovelToTavernResponse,
@@ -403,19 +404,36 @@ async def tavern_to_novel_preview(
         {"role": "user", "content": f"以下是最近 {len(selected_msgs)} 轮酒馆演出对话：\n\n{transcript}"},
     ]
 
-    token = services.secrets.decrypt(account["new_api_token_enc"])
-    try:
-        draft = await services.clients.new_api.chat_completion(
-            token=token,
-            model=chosen_model,
-            messages=messages,
-            sampling_params=sampling_params,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to polish dialogue via new-api: {exc}",
-        ) from exc
+    resolved_provider = resolve_provider_for_model(services.db, account["id"], chosen_model)
+    if resolved_provider:
+        prov_row, upstream_model = resolved_provider
+        try:
+            draft, _ = await chat_completion_via_provider(
+                row=prov_row,
+                secrets_box=services.secrets,
+                model=upstream_model,
+                messages=messages,
+                override_params=sampling_params,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to polish dialogue via configured provider: {exc}",
+            ) from exc
+    else:
+        token = services.secrets.decrypt(account["new_api_token_enc"])
+        try:
+            draft = await services.clients.new_api.chat_completion(
+                token=token,
+                model=chosen_model,
+                messages=messages,
+                sampling_params=sampling_params,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to polish dialogue via new-api: {exc}",
+            ) from exc
 
     return TavernToNovelPreviewResponse(
         session_id=body.session_id,
