@@ -66,12 +66,16 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Patch legacy plugin ProGuard filename for AGP 9
+      - name: Patch legacy plugin Gradle settings for AGP 9 / SDK 36
         run: |
           if [ -d "$HOME/.pub-cache/hosted/pub.dev" ]; then
             grep -rl "proguard-android\.txt" "$HOME/.pub-cache/hosted/pub.dev" --include="build.gradle" --include="build.gradle.kts" 2>/dev/null | while read -r f; do
-              echo "Patching $f"
+              echo "Patching ProGuard in $f"
               sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" "$f"
+            done
+            grep -rlE "compileSdk(Version)?[[:space:]]*=?[[:space:]]*(2[0-9]|3[0-3])([^0-9]|$)" "$HOME/.pub-cache/hosted/pub.dev" --include="build.gradle" --include="build.gradle.kts" 2>/dev/null | while read -r f; do
+              echo "Patching compileSdk -> 36 in $f"
+              sed -i -E 's/(compileSdk(Version)?[[:space:]]*=?[[:space:]]*)(2[0-9]|3[0-3])([^0-9]|$)/\136\4/g' "$f"
             done
           fi
 
