@@ -122,6 +122,13 @@ services:
       DATABASE_URL: postgresql+asyncpg://mumu_slot1_user:${MUMU_SLOT1_DB_PASSWORD:-change_me_slot1_db_password}@postgres:5432/mumu_slot1
       OPENAI_BASE_URL: http://new-api:3000/v1
       LOCAL_AUTH_ENABLED: "${MUMU_LOCAL_AUTH_ENABLED:-false}"
+      LOCAL_AUTH_USERNAME: "${MUMU_SLOT1_USERNAME:-}"
+      LOCAL_AUTH_PASSWORD: "${MUMU_SLOT1_PASSWORD:-}"
+      LOCAL_AUTH_DISPLAY_NAME: "${MUMU_SLOT1_DISPLAY_NAME:-主创一号}"
+      EMAIL_AUTH_ENABLED: "${MUMU_EMAIL_AUTH_ENABLED:-false}"
+      EMAIL_REGISTER_ENABLED: "${MUMU_EMAIL_REGISTER_ENABLED:-false}"
+      SESSION_COOKIE_SECURE: "${SB_COOKIE_SECURE:-true}"
+      SESSION_EXPIRE_MINUTES: "${MUMU_SESSION_EXPIRE_MINUTES:-43200}"
       SECURE_COOKIES: "${SB_COOKIE_SECURE:-true}"
     volumes:
       - mumu_slot1_data:/app/data

@@ -181,4 +181,251 @@ async def test_proxy_strips_content_encoding_on_gzip_upstream(
         app.state.services.clients.sillytavern._transport = orig_transport
 
 
+@pytest.mark.asyncio
+async def test_sso_public_base_url_supports_dynamic_host_template(
+    api_client: httpx.AsyncClient,
+    test_env: dict[str, object],
+) -> None:
+    app = test_env["app"]
+    settings = app.state.services.settings
+    orig_tavern = settings.tavern_public_base_url
+    orig_novel = settings.novel_public_base_url
+    orig_admin = settings.new_api_admin_url
+    settings.tavern_public_base_url = "{scheme}://{host}:8081"
+    settings.novel_public_base_url = "{scheme}://{host}:8082"
+    settings.new_api_admin_url = "{scheme}://{host}:8083"
+    try:
+        login = await api_client.post(
+            "/api/auth/login",
+            json={"username": "alice", "password": "alice-pass"},
+            headers={"Host": "192.168.137.1:8080"},
+        )
+        assert login.status_code == 200
+        assert login.json()["account"]["new_api_admin_url"] == "http://192.168.137.1:8083"
+        token = login.json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}", "Host": "192.168.137.1:8080"}
+
+        tavern_t = await api_client.post("/api/sso/tickets", json={"target": "tavern"}, headers=headers)
+        novel_t = await api_client.post("/api/sso/tickets", json={"target": "novel"}, headers=headers)
+        assert tavern_t.status_code == 200
+        assert novel_t.status_code == 200
+        assert tavern_t.json()["callback_url"].startswith("http://192.168.137.1:8081/sso/tavern/callback?ticket=")
+        assert novel_t.json()["callback_url"].startswith("http://192.168.137.1:8082/sso/novel/callback?ticket=")
+    finally:
+        settings.tavern_public_base_url = orig_tavern
+        settings.novel_public_base_url = orig_novel
+        settings.new_api_admin_url = orig_admin
+
+
+@pytest.mark.asyncio
+async def test_proxy_forces_identity_accept_encoding_to_prevent_brotli_garbage(
+    api_client: httpx.AsyncClient,
+    test_env: dict[str, object],
+) -> None:
+    seen_accept_encoding: list[str | None] = []
+
+    def _br_handler(request: httpx.Request) -> httpx.Response:
+        ae = request.headers.get("accept-encoding")
+        seen_accept_encoding.append(ae)
+        if ae and "br" in ae.lower():
+            # Simulate SillyTavern returning raw Brotli bytes that httpx cannot decode without brotli installed
+            return httpx.Response(
+                200,
+                content=b"\x1b(\x13\x00raw-brotli-binary-bytes",
+                headers={
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Encoding": "br",
+                },
+            )
+        return httpx.Response(
+            200,
+            content=b"<!doctype html><html><head><base href=\"/\"></head><body>sillytavern-clean-html</body></html>",
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    app = test_env["app"]
+    orig_transport = app.state.services.clients.sillytavern._transport
+    app.state.services.clients.sillytavern._transport = httpx.MockTransport(_br_handler)
+    try:
+        resp = await api_client.get(
+            "/tavern/",
+            headers={"Accept-Encoding": "gzip, deflate, br, zstd"},
+        )
+        assert resp.status_code == 200
+        assert seen_accept_encoding == ["identity"]
+        assert "content-encoding" not in {k.lower() for k in resp.headers.keys()}
+        assert "sillytavern-clean-html" in resp.text
+    finally:
+        app.state.services.clients.sillytavern._transport = orig_transport
+
+
+@pytest.mark.asyncio
+async def test_subpath_proxy_rewrites_tavern_html_css_redirects_and_login_js(
+    api_client: httpx.AsyncClient,
+    test_env: dict[str, object],
+) -> None:
+    def _tavern_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/redirect-me":
+            return httpx.Response(302, headers={"Location": "/login"})
+        if request.url.path == "/style.css":
+            return httpx.Response(
+                200,
+                content=(
+                    "body{background-image:url('/img/down-arrow.svg');}"
+                    "@import url('/lib/dialog-polyfill.css');"
+                    ".ext{background:url('https://cdn.example/a.png');}"
+                ).encode("utf-8"),
+                headers={"Content-Type": "text/css; charset=utf-8"},
+            )
+        if request.url.path == "/scripts/login.js":
+            return httpx.Response(
+                200,
+                content=b"function redirectToHome(){ currentUrl.pathname = '/'; window.location.href = currentUrl.toString(); }",
+                headers={"Content-Type": "application/javascript; charset=utf-8"},
+            )
+        return httpx.Response(
+            200,
+            content=(
+                b'<!DOCTYPE html><html><head><base href="/">'
+                b'<link rel="stylesheet" href="style.css">'
+                b'<img src="/img/logo.png">'
+                b'</head><body>tavern-ok</body></html>'
+            ),
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    app = test_env["app"]
+    orig_transport = app.state.services.clients.sillytavern._transport
+    app.state.services.clients.sillytavern._transport = httpx.MockTransport(_tavern_handler)
+    try:
+        # Bare /tavern redirects to /tavern/ so relative URLs resolve inside subpath
+        bare = await api_client.get("/tavern", follow_redirects=False)
+        assert bare.status_code == 302
+        assert bare.headers["location"] == "/tavern/"
+
+        # Upstream 302 Location: /login -> /tavern/login
+        redir = await api_client.get("/tavern/redirect-me", follow_redirects=False)
+        assert redir.status_code == 302
+        assert redir.headers["location"] == "/tavern/login"
+
+        # HTML rewrites <base href="/">, root-relative src/href, and injects runtime shim
+        html = await api_client.get("/tavern/")
+        assert html.status_code == 200
+        assert '<base href="/tavern/">' in html.text
+        assert 'src="/tavern/img/logo.png"' in html.text
+        assert 'data-sb-subpath-shim="1"' in html.text
+
+        # CSS rewrites root-relative url('/...') without touching external https:// URLs
+        css = await api_client.get("/tavern/style.css")
+        assert css.status_code == 200
+        assert "url('/tavern/img/down-arrow.svg')" in css.text
+        assert "url('/tavern/lib/dialog-polyfill.css')" in css.text
+        assert "url('https://cdn.example/a.png')" in css.text
+
+        # scripts/login.js rewrites post-login redirect root pathname
+        login_js = await api_client.get("/tavern/scripts/login.js")
+        assert login_js.status_code == 200
+        assert "currentUrl.pathname = '/tavern/';" in login_js.text
+    finally:
+        app.state.services.clients.sillytavern._transport = orig_transport
+
+
+@pytest.mark.asyncio
+async def test_subpath_proxy_rewrites_novel_html_and_router_basename(
+    api_client: httpx.AsyncClient,
+    test_env: dict[str, object],
+) -> None:
+    # Acquire valid slot 1 cookie
+    headers = await login_headers(api_client, "alice", "alice-pass")
+    t_resp = await api_client.post("/api/sso/tickets", json={"target": "novel"}, headers=headers)
+    ticket = t_resp.json()["ticket"]
+    cb = await api_client.get(f"/sso/novel/callback?ticket={ticket}", follow_redirects=False)
+    assert cb.status_code == 302
+
+    def _mumu_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/assets/index-DkiF7m_7.js":
+            js = (
+                'e.jsx(gS,{future:{v7_startTransition:!0,v7_relativeSplatPath:!0},children:[]});'
+                'window.location.pathname!=="/login"&&(window.location.href="/login");'
+                'window.location.href=`/login?redirect=${x}`;'
+                'if(!(r==="/login"||r==="/auth/"))return;'
+            )
+            return httpx.Response(
+                200,
+                content=js.encode("utf-8"),
+                headers={"Content-Type": "application/javascript; charset=utf-8"},
+            )
+        return httpx.Response(
+            200,
+            content=(
+                b'<!doctype html><html><head>'
+                b'<link rel="icon" href="/logo.svg" />'
+                b'<script type="module" crossorigin src="/assets/index-DkiF7m_7.js"></script>'
+                b'<link rel="stylesheet" crossorigin href="/assets/index-DXNTk99V.css">'
+                b'</head><body><div id="root"></div></body></html>'
+            ),
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    app = test_env["app"]
+    orig_transport = app.state.services.clients.mumu._transports.get(1)
+    app.state.services.clients.mumu._transports[1] = httpx.MockTransport(_mumu_handler)
+    try:
+        bare = await api_client.get("/novel", follow_redirects=False)
+        assert bare.status_code == 302
+        assert bare.headers["location"] == "/novel/"
+
+        html = await api_client.get("/novel/")
+        assert html.status_code == 200
+        assert 'href="/novel/logo.svg"' in html.text
+        assert 'src="/novel/assets/index-DkiF7m_7.js"' in html.text
+        assert 'href="/novel/assets/index-DXNTk99V.css"' in html.text
+        assert 'data-sb-subpath-shim="1"' in html.text
+
+        bundle = await api_client.get("/novel/assets/index-DkiF7m_7.js")
+        assert bundle.status_code == 200
+        assert 'basename:"/novel",future:{v7_startTransition:' in bundle.text
+        assert 'window.location.href="/novel/login"' in bundle.text
+        assert 'window.location.href=`/novel/login?redirect=' in bundle.text
+        assert 'window.location.pathname!=="/novel/login"' in bundle.text
+        assert 'r==="/novel/login"||r==="/novel/auth/' in bundle.text
+    finally:
+        if orig_transport is not None:
+            app.state.services.clients.mumu._transports[1] = orig_transport
+        else:
+            app.state.services.clients.mumu._transports.pop(1, None)
+
+
+@pytest.mark.asyncio
+async def test_proxy_skips_subpath_rewrite_when_public_base_url_configured(
+    api_client: httpx.AsyncClient,
+    test_env: dict[str, object],
+) -> None:
+    app = test_env["app"]
+    settings = app.state.services.settings
+    orig_tavern = settings.tavern_public_base_url
+    orig_transport = app.state.services.clients.sillytavern._transport
+    settings.tavern_public_base_url = "https://tavern.example.test"
+
+    def _root_handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("accept-encoding") == "identity"
+        return httpx.Response(
+            200,
+            content=b'<html><head><base href="/"></head><body><img src="/img/logo.png"></body></html>',
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+
+    app.state.services.clients.sillytavern._transport = httpx.MockTransport(_root_handler)
+    try:
+        resp = await api_client.get("/tavern/")
+        assert resp.status_code == 200
+        assert '<base href="/">' in resp.text
+        assert 'src="/img/logo.png"' in resp.text
+        assert 'data-sb-subpath-shim="1"' not in resp.text
+    finally:
+        settings.tavern_public_base_url = orig_tavern
+        app.state.services.clients.sillytavern._transport = orig_transport
+
+
+
 

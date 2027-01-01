@@ -75,6 +75,22 @@ class MuMuClient:
     def transport_for_slot(self, slot: int) -> httpx.AsyncBaseTransport | None:
         return self._transports.get(slot)
 
+    async def login_local(self, slot: int, username: str, password: str) -> list[str]:
+        """Attempt local-auth login on real MuMuAINovel and return Set-Cookie headers (empty on unsupported stubs)."""
+        if not username or not password:
+            return []
+        try:
+            async with self._client(slot) as client:
+                resp = await client.post(
+                    "/api/auth/local/login",
+                    json={"username": username, "password": password},
+                )
+                if resp.status_code == 200:
+                    return resp.headers.get_list("set-cookie")
+        except Exception:
+            return []
+        return []
+
     async def list_projects(self, slot: int) -> list[dict[str, Any]]:
         async with self._client(slot) as client:
             resp = await client.get("/api/projects")
