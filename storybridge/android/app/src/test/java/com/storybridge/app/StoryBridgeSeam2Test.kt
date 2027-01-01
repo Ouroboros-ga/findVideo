@@ -32,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
 private class RecordingWebViewHost : WorkbenchWebViewHost {
@@ -58,6 +59,7 @@ private class RecordingWebViewHost : WorkbenchWebViewHost {
 }
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class StoryBridgeSeam2Test {
 
     @get:Rule
@@ -150,7 +152,8 @@ class StoryBridgeSeam2Test {
     }
 
     @Test
-    fun loginLoadsClearedSso_rawPngImportPreservesBytes_andOfflineReadOnlyDegradesCleanly() = runBlocking {
+    fun loginLoadsClearedSso_rawPngImportPreservesBytes_andOfflineReadOnlyDegradesCleanly() {
+        runBlocking {
         val baseUrl = server.url("/").toString().trimEnd('/')
         val host = RecordingWebViewHost()
         val vm = MainViewModel(repo, workbenchTarget = "tavern", appTitle = "私密酒馆")
@@ -222,10 +225,12 @@ class StoryBridgeSeam2Test {
         composeRule.onNodeWithText("雨点砸在穹顶玻璃上，离线阅读器正文渲染正常。").assertIsDisplayed()
         composeRule.onNodeWithText("下一章").performClick()
         composeRule.onNodeWithText("第二章正文内容，验证上下章切换。").assertIsDisplayed()
+        }
     }
 
     @Test
-    fun accountSwitchAndLogoutStrictlyIsolatesRoomCacheAndClearsWebView() = runBlocking {
+    fun accountSwitchAndLogoutStrictlyIsolatesRoomCacheAndClearsWebView() {
+        runBlocking {
         val baseUrl = server.url("/").toString().trimEnd('/')
         val host = RecordingWebViewHost()
 
@@ -251,5 +256,6 @@ class StoryBridgeSeam2Test {
         host.clearSessionOnly()
         assertEquals(null, authStore.getSession())
         assertTrue(host.events.contains("CLEAR_ONLY"))
+        }
     }
 }
