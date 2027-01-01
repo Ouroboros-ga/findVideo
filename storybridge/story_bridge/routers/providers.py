@@ -288,6 +288,14 @@ async def test_provider_chat(
         )
 
 
+def _public_base_url(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if host:
+        return f"{proto}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
 @router.get("/api/providers/gateway-key", response_model=GatewayKeyOut)
 async def get_gateway_key(
     request: Request,
@@ -295,7 +303,7 @@ async def get_gateway_key(
     services: AppServices = Depends(get_services),
 ) -> GatewayKeyOut:
     full_key, preview, updated_at = ensure_gateway_key(services.db, services.secrets, account["id"], rotate=False)
-    base = str(request.base_url).rstrip("/")
+    base = _public_base_url(request)
     return GatewayKeyOut(
         has_key=True,
         key_preview=preview,
@@ -312,7 +320,7 @@ async def rotate_gateway_key(
     services: AppServices = Depends(get_services),
 ) -> GatewayKeyOut:
     full_key, preview, updated_at = ensure_gateway_key(services.db, services.secrets, account["id"], rotate=True)
-    base = str(request.base_url).rstrip("/")
+    base = _public_base_url(request)
     return GatewayKeyOut(
         has_key=True,
         key_preview=preview,

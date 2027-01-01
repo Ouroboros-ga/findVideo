@@ -184,6 +184,14 @@ async def test_probe_chat_test_and_openai_v1_gateway_param_merging(
     assert captured_bodies[-1]["top_p"] == pytest.approx(0.95)
 
     # 4. Rotate OpenAI-compatible gateway key and call /v1/models & /v1/chat/completions
+    gw_get = (
+        await api_client.get(
+            "/api/providers/gateway-key",
+            headers={**alice_h, "X-Forwarded-Proto": "https", "X-Forwarded-Host": "story.zsitai.xyz"},
+        )
+    ).json()
+    assert gw_get["openai_base_url"] == "https://story.zsitai.xyz/v1"
+
     gw = (await api_client.post("/api/providers/gateway-key/rotate", headers=alice_h)).json()
     assert gw["full_key"].startswith("sbk-")
     gw_h = {"Authorization": f"Bearer {gw['full_key']}"}
