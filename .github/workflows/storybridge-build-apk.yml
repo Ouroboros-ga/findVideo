@@ -82,7 +82,12 @@ jobs:
       - name: Verify APK signing certificate
         run: |
           echo "NativeTavern APK signing certificate:"
-          keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "Owner:|SHA256:" || true
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk
+          else
+            keytool -printcert -jarfile build/app/outputs/flutter-apk/app-release.apk | grep -E "Owner:|SHA256:" || true
+          fi
 
       - name: Upload Private Tavern APK
         uses: actions/upload-artifact@v4
@@ -145,7 +150,12 @@ jobs:
       - name: Verify APK signing certificate
         run: |
           echo "DurianWriting APK signing certificate:"
-          keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | grep -E "Owner:|SHA256:" || true
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          else
+            keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | grep -E "Owner:|SHA256:" || true
+          fi
 
       - name: Upload Novel Workshop APK
         uses: actions/upload-artifact@v4
