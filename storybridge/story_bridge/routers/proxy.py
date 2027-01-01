@@ -66,7 +66,7 @@ async def _forward_stream(
     resp_headers = {
         k: v
         for k, v in upstream_resp.headers.items()
-        if k.lower() not in HOP_BY_HOP_HEADERS and k.lower() != "set-cookie"
+        if k.lower() not in HOP_BY_HOP_HEADERS and k.lower() not in {"set-cookie", "content-encoding"}
     }
 
     async def _stream():

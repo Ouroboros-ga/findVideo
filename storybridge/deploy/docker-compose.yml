@@ -26,7 +26,8 @@ volumes:
 
 services:
   caddy:
-    image: caddy:2-alpine
+    profiles: ["caddy"]
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
     restart: unless-stopped
     mem_limit: 96m
     ports:
@@ -46,7 +47,7 @@ services:
       - new-api
 
   postgres:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     restart: unless-stopped
     mem_limit: 192m
     # 2C2G 低内存调优参数，避免 PostgreSQL 默认占用过多共享内存
@@ -65,16 +66,26 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_SUPER_PASSWORD:-change_me_pg_root}
+      MUMU_SLOT1_DB_PASSWORD: ${MUMU_SLOT1_DB_PASSWORD:-change_me_slot1_db_password}
+      MUMU_SLOT2_DB_PASSWORD: ${MUMU_SLOT2_DB_PASSWORD:-change_me_slot2_db_password}
+      MUMU_SLOT3_DB_PASSWORD: ${MUMU_SLOT3_DB_PASSWORD:-change_me_slot3_db_password}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./init-postgres.sql:/docker-entrypoint-initdb.d/01-init-slots.sql:ro
+      - ./init-postgres.sh:/docker-entrypoint-initdb.d/01-init-slots.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     networks:
       - storybridge_internal
 
   new-api:
-    image: calciumion/new-api:latest
+    image: ${NEW_API_IMAGE:-calciumion/new-api:latest}
     restart: unless-stopped
     mem_limit: 160m
+    ports:
+      - "${NEW_API_BIND:-127.0.0.1:13000}:3000"
     environment:
       TZ: Asia/Shanghai
       SESSION_SECRET: ${NEW_API_SESSION_SECRET:-change_me_new_api_secret}
@@ -84,11 +95,13 @@ services:
       - storybridge_internal
 
   sillytavern:
-    image: ghcr.io/sillytavern/sillytavern:latest
+    image: ${SILLYTAVERN_IMAGE:-ghcr.io/sillytavern/sillytavern:latest}
     restart: unless-stopped
     mem_limit: 384m
     environment:
-      # 单容器启用多账号目录隔离 + 隐秘登录 + 永不过期会话 + 保留 CSRF 校验
+      # 单容器启用多账号目录隔离 + 隐秘登录 + 永不过期会话 + 保留 CSRF 校验 + 关闭 IP 白名单（仅内网暴露）
+      SILLYTAVERN_LISTEN: "true"
+      SILLYTAVERN_WHITELISTMODE: "false"
       SILLYTAVERN_ENABLEUSERACCOUNTS: "true"
       SILLYTAVERN_ENABLEDISCREETLOGIN: "true"
       SILLYTAVERN_SESSIONTIMEOUT: "-1"
@@ -102,62 +115,77 @@ services:
 
   # 默认仅启动 1 号槽位（适配 2C2G）
   mumu-slot1:
-    image: ${MUMU_IMAGE:-mumuainovel:latest}
+    image: ${MUMU_IMAGE:-mumujie/mumuainovel:latest}
     restart: unless-stopped
     mem_limit: 640m
     environment:
-      DATABASE_URL: postgresql://mumu_slot1_user:${MUMU_SLOT1_DB_PASSWORD:-change_me_slot1_db_password}@postgres:5432/mumu_slot1
+      DATABASE_URL: postgresql+asyncpg://mumu_slot1_user:${MUMU_SLOT1_DB_PASSWORD:-change_me_slot1_db_password}@postgres:5432/mumu_slot1
       OPENAI_BASE_URL: http://new-api:3000/v1
-      SECURE_COOKIES: "true"
+      LOCAL_AUTH_ENABLED: "${MUMU_LOCAL_AUTH_ENABLED:-false}"
+      SECURE_COOKIES: "${SB_COOKIE_SECURE:-true}"
     volumes:
       - mumu_slot1_data:/app/data
     networks:
       - storybridge_internal
     depends_on:
-      - postgres
-      - new-api
+      postgres:
+        condition: service_healthy
+      new-api:
+        condition: service_started
 
   # 2~3 号槽位按需启用：docker compose --profile multi-slot up -d
   mumu-slot2:
     profiles: ["multi-slot"]
-    image: ${MUMU_IMAGE:-mumuainovel:latest}
+    image: ${MUMU_IMAGE:-mumujie/mumuainovel:latest}
     restart: unless-stopped
     mem_limit: 640m
     environment:
-      DATABASE_URL: postgresql://mumu_slot2_user:${MUMU_SLOT2_DB_PASSWORD:-change_me_slot2_db_password}@postgres:5432/mumu_slot2
+      DATABASE_URL: postgresql+asyncpg://mumu_slot2_user:${MUMU_SLOT2_DB_PASSWORD:-change_me_slot2_db_password}@postgres:5432/mumu_slot2
       OPENAI_BASE_URL: http://new-api:3000/v1
-      SECURE_COOKIES: "true"
+      LOCAL_AUTH_ENABLED: "${MUMU_LOCAL_AUTH_ENABLED:-false}"
+      SECURE_COOKIES: "${SB_COOKIE_SECURE:-true}"
     volumes:
       - mumu_slot2_data:/app/data
     networks:
       - storybridge_internal
     depends_on:
-      - postgres
-      - new-api
+      postgres:
+        condition: service_healthy
+      new-api:
+        condition: service_started
 
   mumu-slot3:
     profiles: ["multi-slot"]
-    image: ${MUMU_IMAGE:-mumuainovel:latest}
+    image: ${MUMU_IMAGE:-mumujie/mumuainovel:latest}
     restart: unless-stopped
     mem_limit: 640m
     environment:
-      DATABASE_URL: postgresql://mumu_slot3_user:${MUMU_SLOT3_DB_PASSWORD:-change_me_slot3_db_password}@postgres:5432/mumu_slot3
+      DATABASE_URL: postgresql+asyncpg://mumu_slot3_user:${MUMU_SLOT3_DB_PASSWORD:-change_me_slot3_db_password}@postgres:5432/mumu_slot3
       OPENAI_BASE_URL: http://new-api:3000/v1
-      SECURE_COOKIES: "true"
+      LOCAL_AUTH_ENABLED: "${MUMU_LOCAL_AUTH_ENABLED:-false}"
+      SECURE_COOKIES: "${SB_COOKIE_SECURE:-true}"
     volumes:
       - mumu_slot3_data:/app/data
     networks:
       - storybridge_internal
     depends_on:
-      - postgres
-      - new-api
+      postgres:
+        condition: service_healthy
+      new-api:
+        condition: service_started
 
   story-bridge:
     build:
       context: ..
       dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        UV_DEFAULT_INDEX: ${UV_DEFAULT_INDEX:-}
     restart: unless-stopped
     mem_limit: 192m
+    ports:
+      - "${SB_BIND:-127.0.0.1:8080}:8080"
     environment:
       SB_JWT_SECRET: ${SB_JWT_SECRET:-change_me_jwt_secret_32bytes}
       SB_SLOT_COOKIE_SECRET: ${SB_SLOT_COOKIE_SECRET:-change_me_slot_cookie_secret}
@@ -171,9 +199,9 @@ services:
       SB_MUMU_SLOT_3_URL: http://mumu-slot3:8000
       SB_NEW_API_URL: http://new-api:3000
       SB_COOKIE_SECURE: ${SB_COOKIE_SECURE:-true}
-      SB_TAVERN_PUBLIC_BASE_URL: ${SB_TAVERN_PUBLIC_BASE_URL:-https://tavern.${SB_DOMAIN:-example.com}}
-      SB_NOVEL_PUBLIC_BASE_URL: ${SB_NOVEL_PUBLIC_BASE_URL:-https://novel.${SB_DOMAIN:-example.com}}
-      SB_NEW_API_ADMIN_URL: ${SB_NEW_API_ADMIN_URL:-https://llm.${SB_DOMAIN:-example.com}}
+      SB_TAVERN_PUBLIC_BASE_URL: ${SB_TAVERN_PUBLIC_BASE_URL-}
+      SB_NOVEL_PUBLIC_BASE_URL: ${SB_NOVEL_PUBLIC_BASE_URL-}
+      SB_NEW_API_ADMIN_URL: ${SB_NEW_API_ADMIN_URL-}
     volumes:
       - storybridge_data:/app/data
       - st_data:/st_data

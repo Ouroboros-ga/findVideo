@@ -148,3 +148,37 @@ async def test_root_local_console_is_accessible(api_client: httpx.AsyncClient) -
     assert "StoryBridge" in resp.text
 
 
+@pytest.mark.asyncio
+async def test_proxy_strips_content_encoding_on_gzip_upstream(
+    api_client: httpx.AsyncClient,
+    test_env: dict[str, object],
+) -> None:
+    import gzip
+
+    raw_html = b"<html><body>gzip-sillytavern-ok</body></html>"
+    compressed = gzip.compress(raw_html)
+
+    def _gzip_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=compressed,
+            headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Encoding": "gzip",
+                "Content-Length": str(len(compressed)),
+            },
+        )
+
+    app = test_env["app"]
+    orig_transport = app.state.services.clients.sillytavern._transport
+    app.state.services.clients.sillytavern._transport = httpx.MockTransport(_gzip_handler)
+    try:
+        resp = await api_client.get("/tavern/gzip-check")
+        assert resp.status_code == 200
+        assert "content-encoding" not in {k.lower() for k in resp.headers.keys()}
+        assert "gzip-sillytavern-ok" in resp.text
+    finally:
+        app.state.services.clients.sillytavern._transport = orig_transport
+
+
+
