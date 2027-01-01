@@ -65,6 +65,15 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Patch legacy plugin ProGuard filename for AGP 9
+        run: |
+          if [ -d "$HOME/.pub-cache/hosted/pub.dev" ]; then
+            grep -rl "proguard-android\.txt" "$HOME/.pub-cache/hosted/pub.dev" --include="build.gradle" --include="build.gradle.kts" 2>/dev/null | while read -r f; do
+              echo "Patching $f"
+              sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" "$f"
+            done
+          fi
+
       - name: Remove dev-only Android plugin registrations
         run: |
           if [ -f .flutter-plugins-dependencies ] && [ -f android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java ]; then
