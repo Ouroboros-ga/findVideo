@@ -178,7 +178,6 @@ class MainViewModel(
                     characters = result.characters,
                     scripts = result.scripts,
                     presets = result.presets,
-                    bannerMessage = if (result.isOfflineReadOnly) "网络不可用，已切换至离线只读模式" else it.bannerMessage,
                 )
             }
         }

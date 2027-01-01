@@ -111,18 +111,28 @@ fun SettingsScreen(
                     CacheStatChip("剧本", state.scripts.size, Modifier.weight(1f))
                     CacheStatChip("章节", state.novelChapters.size, Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Button(
                         onClick = {
                             viewModel.refreshAssets()
                             viewModel.syncOfflineNovels()
                         },
                         enabled = !state.isOfflineReadOnly && !state.isBusy,
-                        modifier = Modifier.testTag("sync_offline_btn"),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sync_offline_btn"),
                     ) {
-                        Text(if (state.isBusy) "同步中..." else "同步离线缓存")
+                        Text(if (state.isBusy) "同步中..." else "同步缓存")
                     }
-                    OutlinedButton(onClick = onOpenOfflineReader) {
+                    OutlinedButton(
+                        onClick = onOpenOfflineReader,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_offline_reader_btn"),
+                    ) {
                         Text("离线阅读器")
                     }
                 }

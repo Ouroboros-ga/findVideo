@@ -224,7 +224,8 @@ class StoryBridgeSeam2Test {
             offlineVm.state.value.novelChapters.isNotEmpty()
         }
         composeRule.onNodeWithText("账号与设置").performClick()
-        composeRule.onNodeWithText("离线阅读器").performScrollTo().performClick()
+        composeRule.onNodeWithTag("open_offline_reader_btn").performScrollTo().performClick()
+        composeRule.onNodeWithText("离线章节阅读器").assertIsDisplayed()
         composeRule.onNodeWithTag("offline_chapter_item_chap-1").performClick()
         composeRule.onNodeWithText("雨点砸在穹顶玻璃上，离线阅读器正文渲染正常。").assertIsDisplayed()
         composeRule.onNodeWithText("下一章").performClick()
