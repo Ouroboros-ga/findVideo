@@ -22,6 +22,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal class StoryBridgeHttpException(
+    val statusCode: Int,
+    message: String,
+) : IOException(message)
+
 internal const val STORYBRIDGE_DEFAULT_BASE_URL = "https://"
 internal const val STORYBRIDGE_PROVIDER_ID = "storybridge"
 
@@ -225,13 +230,22 @@ internal class StoryBridgeSyncClient(context: Context) {
             }
             if (!resp.isSuccessful) {
                 val detail = runCatching { JSONObject(text).optString("detail") }.getOrDefault("")
-                throw IOException(detail.ifBlank { "请求失败 (HTTP ${resp.code})" })
+                throw StoryBridgeHttpException(resp.code, detail.ifBlank { "请求失败 (HTTP ${resp.code})" })
             }
             return text
         }
     }
 
-    suspend fun login(baseUrl: String, username: String, password: String): Pair<StoryBridgeAccount, StoryBridgeGateway> =
+    private fun normalizeGatewayUrl(rawGatewayUrl: String, baseUrl: String): String {
+        val trimmed = rawGatewayUrl.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return "$baseUrl/v1"
+        if (baseUrl.startsWith("https://") && trimmed.startsWith("http://")) {
+            return "$baseUrl/v1"
+        }
+        return trimmed
+    }
+
+    suspend fun loginAccount(baseUrl: String, username: String, password: String): StoryBridgeAccount =
         withContext(Dispatchers.IO) {
             val normalized = normalizeStoryBridgeUrl(baseUrl)
             val payload =
@@ -246,7 +260,7 @@ internal class StoryBridgeSyncClient(context: Context) {
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         val detail = runCatching { JSONObject(text).optString("detail") }.getOrDefault("")
-                        throw IOException(detail.ifBlank { "登录失败 (HTTP ${resp.code})" })
+                        throw StoryBridgeHttpException(resp.code, detail.ifBlank { "登录失败 (HTTP ${resp.code})" })
                     }
                     val data = JSONObject(text)
                     val access = data.optString("access_token")
@@ -261,17 +275,61 @@ internal class StoryBridgeSyncClient(context: Context) {
                 .apply()
             putSecret("access_token", accessToken)
             putSecret("refresh_token", refreshToken)
-            val gateway = fetchGatewayBlocking()
-            account to gateway
+            account
         }
+
+    suspend fun login(baseUrl: String, username: String, password: String): Pair<StoryBridgeAccount, StoryBridgeGateway> {
+        val account = loginAccount(baseUrl, username, password)
+        val gateway = fetchGateway()
+        return account to gateway
+    }
 
     suspend fun fetchGateway(): StoryBridgeGateway = withContext(Dispatchers.IO) { fetchGatewayBlocking() }
 
     private fun fetchGatewayBlocking(): StoryBridgeGateway {
         val baseUrl = savedBaseUrlOrThrow()
-        val reveal = JSONObject(authedCall("POST", "/api/providers/gateway-key/reveal"))
-        val gatewayKey = reveal.optString("full_key")
-        val gatewayUrl = reveal.optString("openai_base_url").ifBlank { "$baseUrl/v1" }
+        var gatewayKey = ""
+        var gatewayUrl = "$baseUrl/v1"
+
+        try {
+            val reveal = JSONObject(authedCall("POST", "/api/providers/gateway-key/reveal"))
+            gatewayKey = reveal.optString("full_key").trim()
+            gatewayUrl = normalizeGatewayUrl(reveal.optString("openai_base_url"), baseUrl)
+        } catch (e: StoryBridgeHttpException) {
+            if (e.statusCode != 404 && e.statusCode != 405) throw e
+            // Fallback for older deployed backends without /gateway-key/reveal
+            runCatching {
+                val info = JSONObject(authedCall("GET", "/api/providers/gateway-key"))
+                gatewayUrl = normalizeGatewayUrl(info.optString("openai_base_url"), baseUrl)
+            }
+
+            val cachedKey = getSecret("gateway_key").trim()
+            if (cachedKey.isNotEmpty()) {
+                val ok = runCatching {
+                    val probeReq =
+                        Request.Builder()
+                            .url("${gatewayUrl.trimEnd('/')}/models")
+                            .header("Authorization", "Bearer $cachedKey")
+                            .get()
+                            .build()
+                    http.newCall(probeReq).execute().use { it.isSuccessful }
+                }.getOrDefault(false)
+                if (ok) gatewayKey = cachedKey
+            }
+
+            if (gatewayKey.isBlank()) {
+                runCatching {
+                    val rotated = JSONObject(authedCall("POST", "/api/providers/gateway-key/rotate"))
+                    gatewayKey = rotated.optString("full_key").trim()
+                    gatewayUrl = normalizeGatewayUrl(rotated.optString("openai_base_url"), baseUrl)
+                }
+            }
+
+            if (gatewayKey.isBlank()) {
+                gatewayKey = getSecret("access_token").trim()
+            }
+        }
+
         if (gatewayKey.isBlank()) throw IOException("后端未返回有效的网关密钥")
         putSecret("gateway_key", gatewayKey)
         prefs.edit().putString("gateway_url", gatewayUrl).apply()
@@ -306,7 +364,7 @@ internal class StoryBridgeSyncClient(context: Context) {
 
         var preferred = ""
         runCatching {
-            val pref = JSONObject(authedCall("GET", "/api/models/preferences"))
+            val pref = JSONObject(authedCall("GET", "/api/preferences/models"))
             preferred = pref.optString("writing_model").trim()
                 .ifEmpty { pref.optString("planning_model").trim() }
         }
@@ -487,7 +545,7 @@ internal class StoryBridgeSyncClient(context: Context) {
 
     suspend fun pullOfflineNovels(vm: Notebook): StoryBridgeSyncSummary =
         withContext(Dispatchers.IO) {
-            val bundle = JSONObject(authedCall("GET", "/api/novels/offline-bundle"))
+            val bundle = JSONObject(authedCall("GET", "/api/novel/offline-bundle"))
             val projects = bundle.optJSONArray("projects") ?: JSONArray()
             val chapters = bundle.optJSONArray("chapters") ?: JSONArray()
 

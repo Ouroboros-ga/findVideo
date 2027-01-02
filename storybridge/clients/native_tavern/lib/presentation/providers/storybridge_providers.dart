@@ -104,22 +104,35 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
   }) async {
     state = state.copyWith(isLoading: true, clearError: true, clearStatus: true);
     try {
-      final res = await _service.login(
+      final auth = await _service.loginAccount(
         baseUrl: baseUrl,
         username: username,
         password: password,
       );
-      await _applyGatewayToLlmConfig(res.gateway);
       state = state.copyWith(
-        isLoading: false,
-        baseUrl: res.baseUrl,
-        account: res.account,
-        gatewayBaseUrl: res.gateway.openaiBaseUrl,
-        availableModels: res.gateway.models,
-        selectedModel: res.gateway.preferredRoleplayModel,
-        statusMessage: '已登录并自动接入 /v1 网关，正在同步云端资产...',
+        baseUrl: auth.baseUrl,
+        account: auth.account,
+        statusMessage: '已登录 ${auth.account.displayName}，正在接入 /v1 模型网关...',
+        clearError: true,
       );
-      await pullCloudAssets();
+      try {
+        final gateway = await _service.fetchGatewayInfo();
+        await _applyGatewayToLlmConfig(gateway);
+        state = state.copyWith(
+          isLoading: false,
+          gatewayBaseUrl: gateway.openaiBaseUrl,
+          availableModels: gateway.models,
+          selectedModel: gateway.preferredRoleplayModel,
+          statusMessage: '已登录并自动接入 /v1 网关（${gateway.models.length} 个模型），正在同步云端资产...',
+        );
+        await pullCloudAssets();
+      } catch (e) {
+        state = state.copyWith(
+          isLoading: false,
+          clearStatus: true,
+          errorMessage: '账号已登录，但网关/模型同步失败：${e.toString().replaceFirst('Exception: ', '')}',
+        );
+      }
     } catch (e) {
       state = state.copyWith(
         isLoading: false,

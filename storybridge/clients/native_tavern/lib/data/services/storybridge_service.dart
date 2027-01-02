@@ -43,6 +43,26 @@ class StoryBridgeAccount {
       };
 }
 
+class StoryBridgeHttpException implements Exception {
+  final int? statusCode;
+  final String message;
+
+  const StoryBridgeHttpException(this.message, {this.statusCode});
+
+  @override
+  String toString() => message;
+}
+
+class StoryBridgeAuthResult {
+  final String baseUrl;
+  final StoryBridgeAccount account;
+
+  const StoryBridgeAuthResult({
+    required this.baseUrl,
+    required this.account,
+  });
+}
+
 class StoryBridgeGatewayInfo {
   final String openaiBaseUrl;
   final String apiKey;
@@ -168,19 +188,42 @@ class StoryBridgeService {
     return token != null && token.isNotEmpty && savedAccount != null;
   }
 
-  Future<StoryBridgeLoginResult> login({
+  String _normalizeGatewayUrl(String rawGatewayUrl, String baseUrl) {
+    var trimmed = rawGatewayUrl.trim();
+    if (trimmed.isEmpty) return '$baseUrl/v1';
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    if (baseUrl.startsWith('https://') && trimmed.startsWith('http://')) {
+      return '$baseUrl/v1';
+    }
+    return trimmed;
+  }
+
+  Future<StoryBridgeAuthResult> loginAccount({
     required String baseUrl,
     required String username,
     required String password,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
-    final resp = await _dio.post<Map<String, dynamic>>(
-      '$normalized/api/auth/login',
-      data: {
-        'username': username.trim(),
-        'password': password,
-      },
-    );
+    Response<Map<String, dynamic>> resp;
+    try {
+      resp = await _dio.post<Map<String, dynamic>>(
+        '$normalized/api/auth/login',
+        data: {
+          'username': username.trim(),
+          'password': password,
+        },
+      );
+    } on DioException catch (e) {
+      final detail = e.response?.data is Map
+          ? ((e.response?.data as Map)['detail']?.toString() ?? e.message)
+          : e.message;
+      throw StoryBridgeHttpException(
+        detail ?? '登录失败 (${e.response?.statusCode ?? 'unknown'})',
+        statusCode: e.response?.statusCode,
+      );
+    }
     final data = resp.data ?? const <String, dynamic>{};
     final accessToken = (data['access_token'] ?? '').toString();
     final refreshToken = (data['refresh_token'] ?? '').toString();
@@ -197,10 +240,26 @@ class StoryBridgeService {
       await _secure.write(key: _kRefreshToken, value: refreshToken);
     }
 
-    final gateway = await fetchGatewayInfo();
-    return StoryBridgeLoginResult(
+    return StoryBridgeAuthResult(
       baseUrl: normalized,
       account: account,
+    );
+  }
+
+  Future<StoryBridgeLoginResult> login({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) async {
+    final auth = await loginAccount(
+      baseUrl: baseUrl,
+      username: username,
+      password: password,
+    );
+    final gateway = await fetchGatewayInfo();
+    return StoryBridgeLoginResult(
+      baseUrl: auth.baseUrl,
+      account: auth.account,
       gateway: gateway,
     );
   }
@@ -285,18 +344,79 @@ class StoryBridgeService {
       final detail = e.response?.data is Map
           ? ((e.response?.data as Map)['detail']?.toString() ?? e.message)
           : e.message;
-      throw Exception(detail ?? '网络请求失败 (${e.response?.statusCode ?? 'unknown'})');
+      throw StoryBridgeHttpException(
+        detail ?? '网络请求失败 (${e.response?.statusCode ?? 'unknown'})',
+        statusCode: e.response?.statusCode,
+      );
     }
   }
 
   Future<StoryBridgeGatewayInfo> fetchGatewayInfo() async {
-    final revealResp = await _authedRequest<Map<String, dynamic>>(
-      'POST',
-      '/api/providers/gateway-key/reveal',
-    );
-    final reveal = revealResp.data ?? const <String, dynamic>{};
-    final gatewayKey = (reveal['full_key'] ?? '').toString();
-    final gatewayUrl = (reveal['openai_base_url'] ?? '$savedBaseUrl/v1').toString();
+    final baseUrl = normalizeBaseUrl(savedBaseUrl);
+    var gatewayKey = '';
+    var gatewayUrl = '$baseUrl/v1';
+
+    try {
+      final revealResp = await _authedRequest<Map<String, dynamic>>(
+        'POST',
+        '/api/providers/gateway-key/reveal',
+      );
+      final reveal = revealResp.data ?? const <String, dynamic>{};
+      gatewayKey = (reveal['full_key'] ?? '').toString().trim();
+      gatewayUrl = _normalizeGatewayUrl(
+        (reveal['openai_base_url'] ?? '').toString(),
+        baseUrl,
+      );
+    } on StoryBridgeHttpException catch (e) {
+      if (e.statusCode != 404 && e.statusCode != 405) {
+        rethrow;
+      }
+      // Fallback for older deployed backends that don't expose /gateway-key/reveal yet
+      try {
+        final infoResp = await _authedRequest<Map<String, dynamic>>(
+          'GET',
+          '/api/providers/gateway-key',
+        );
+        final info = infoResp.data ?? const <String, dynamic>{};
+        gatewayUrl = _normalizeGatewayUrl(
+          (info['openai_base_url'] ?? '').toString(),
+          baseUrl,
+        );
+      } catch (_) {}
+
+      final cachedKey = (await _secure.read(key: _kGatewayKey) ?? '').trim();
+      if (cachedKey.isNotEmpty) {
+        try {
+          final checkResp = await _dio.get<Map<String, dynamic>>(
+            '$gatewayUrl/models',
+            options: Options(headers: {'Authorization': 'Bearer $cachedKey'}),
+          );
+          if (checkResp.statusCode == 200) {
+            gatewayKey = cachedKey;
+          }
+        } catch (_) {}
+      }
+
+      if (gatewayKey.isEmpty) {
+        try {
+          final rotateResp = await _authedRequest<Map<String, dynamic>>(
+            'POST',
+            '/api/providers/gateway-key/rotate',
+          );
+          final rotated = rotateResp.data ?? const <String, dynamic>{};
+          gatewayKey = (rotated['full_key'] ?? '').toString().trim();
+          gatewayUrl = _normalizeGatewayUrl(
+            (rotated['openai_base_url'] ?? '').toString(),
+            baseUrl,
+          );
+        } catch (_) {}
+      }
+
+      if (gatewayKey.isEmpty) {
+        gatewayKey = (await _secure.read(key: _kAccessToken) ?? '').trim();
+      }
+    }
+
     if (gatewayKey.isEmpty) {
       throw Exception('后端未返回有效的网关密钥');
     }
@@ -334,7 +454,7 @@ class StoryBridgeService {
     try {
       final prefResp = await _authedRequest<Map<String, dynamic>>(
         'GET',
-        '/api/models/preferences',
+        '/api/preferences/models',
       );
       final prefData = prefResp.data ?? const <String, dynamic>{};
       preferredModel = (prefData['roleplay_model'] ?? '').toString().trim();

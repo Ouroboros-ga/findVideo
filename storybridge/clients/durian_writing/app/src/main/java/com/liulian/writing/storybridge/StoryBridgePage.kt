@@ -120,13 +120,19 @@ internal fun StoryBridgePage(vm: Notebook, back: () -> Unit) {
                                 busy = true
                                 scope.launch {
                                     runCatching {
-                                        val (acct, gateway) = client.login(serverUrl, username, password)
-                                        client.applyGatewayToNotebook(vm, gateway)
-                                        val summary = client.pullSharedAssets(vm)
+                                        val acct = client.loginAccount(serverUrl, username, password)
                                         session = client.loadSession()
                                         password = ""
-                                        statusText =
-                                            "已登录 ${acct.displayName}（槽位 #${acct.slot}），已接入 /v1 网关并同步 ${summary.characters} 角色、${summary.worldEntries} 设定、${summary.scripts} 剧本"
+                                        runCatching {
+                                            val gateway = client.fetchGateway()
+                                            client.applyGatewayToNotebook(vm, gateway)
+                                            val summary = client.pullSharedAssets(vm)
+                                            session = client.loadSession()
+                                            statusText =
+                                                "已登录 ${acct.displayName}（槽位 #${acct.slot}），已接入 /v1 网关并同步 ${summary.characters} 角色、${summary.worldEntries} 设定、${summary.scripts} 剧本"
+                                        }.onFailure {
+                                            errorText = "账号已登录，但网关/同步失败：${it.message ?: "未知错误"}"
+                                        }
                                     }.onFailure {
                                         errorText = it.message ?: "登录失败"
                                     }
