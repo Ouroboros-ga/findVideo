@@ -880,6 +880,25 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         incoming = null
     }
 
+    fun acceptImportToGlobal() {
+        val source = incoming ?: return
+        if (busy) return
+        val nonBlank = source.chapters.filter { it.body.isNotBlank() }
+        val (nextMaterials, added) =
+            if (nonBlank.size == 1) {
+                library.materials.addTextMaterialIfAbsent(source.title, nonBlank.single().body)
+            } else {
+                library.materials.addReferenceIfAbsent(source)
+            }
+        if (added) {
+            save(library.copy(materials = nextMaterials), true)
+            notify("已加入总素材库：《${source.title}》")
+        } else {
+            notify("总素材库已存在《${source.title}》")
+        }
+        cancelImport()
+    }
+
     fun acceptImport(reference: Boolean, finalize: Boolean) {
         val source = incoming ?: return
         if (busy) return

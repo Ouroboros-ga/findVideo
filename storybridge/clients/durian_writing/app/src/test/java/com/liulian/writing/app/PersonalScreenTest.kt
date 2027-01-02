@@ -181,6 +181,7 @@ class PersonalScreenTest {
             check(tabs[2].height > tabs[1].height && tabs[2].height > tabs[3].height)
             check(kotlin.math.abs(tabs[2].center.x - onRoot().fetchSemanticsNode().boundsInRoot.center.x) < 2)
             onNode(hasText("素材库") and hasClickAction()).performClick().assertIsSelected()
+            onNodeWithText("作品素材").performClick()
             onNodeWithText("提示词").assertDoesNotExist()
             onNodeWithText("作品设定").assertDoesNotExist()
             onNodeWithText("知识库").assertDoesNotExist()
@@ -228,6 +229,7 @@ class PersonalScreenTest {
             onNodeWithText("提示词 · 续写本章").performClick().assertDoesNotExist()
             onNodeWithText("我的").performClick()
             onNodeWithText("素材库").performClick()
+            onNodeWithText("作品素材").performClick()
             fun capture(name: String) {
                 val bmp = onNode(isDialog()).captureToImage().asAndroidBitmap()
                 java.io.File("build/screens/$name.png").outputStream().use {

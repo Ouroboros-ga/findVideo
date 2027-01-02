@@ -139,7 +139,14 @@ private fun Workspace(vm: Notebook) {
     var catalogTab by rememberSaveable(vm.book.id, Page.Catalog in stack) { mutableIntStateOf(0) }
     var memoId by rememberSaveable(vm.book.id) { mutableStateOf<String?>(null) }
     var chapterMemo by rememberSaveable(vm.book.id) { mutableStateOf(false) }
-    val memo = if (page == Page.Materials) memoId?.let { vm.book.findMemo(it, chapterMemo) } else null
+    var globalMemo by rememberSaveable { mutableStateOf(false) }
+    val memo =
+        if (page == Page.Materials) {
+            memoId?.let {
+                if (globalMemo) vm.library.materials.findMemo(it)
+                else vm.book.findMemo(it, chapterMemo)
+            }
+        } else null
     var sheet by rememberSaveable { mutableStateOf("") }
     val open: (Page) -> Unit = { destination ->
         focus.clearFocus()
@@ -283,8 +290,9 @@ private fun Workspace(vm: Notebook) {
                                         Page.Books -> Books(vm, open, pick, export)
                                         Page.Workshop -> Workshop(vm, open)
                                         Page.Materials ->
-                                            Materials(vm, open, pick, if (stack.size > 1) back else null, memo) { id, linked ->
+                                            Materials(vm, open, pick, if (stack.size > 1) back else null, memo) { id, linked, isGlobal ->
                                                 chapterMemo = linked
+                                                globalMemo = isGlobal
                                                 memoId = id
                                             }
                                         Page.Catalog ->

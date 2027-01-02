@@ -41,6 +41,7 @@ data class Knowledge(
     val chapterId: String? = null,
     val id: String = uid(),
     val sourceTitle: String = "",
+    val originId: String = "",
 )
 
 data class Story(
@@ -109,6 +110,7 @@ fun Story.json(): JSONObject =
                     .put("content", it.content)
                     .put("chapterId", it.chapterId)
                     .put("sourceTitle", it.sourceTitle)
+                    .apply { if (it.originId.isNotEmpty()) put("originId", it.originId) }
             },
         )
 
@@ -149,6 +151,7 @@ fun parseStory(o: JSONObject?, remap: Map<String, String>): Story {
                     chapter,
                     row.key(),
                     row.optString("sourceTitle"),
+                    row.optString("originId"),
                 )
         },
         plot = o.optString("plot"),

@@ -30,6 +30,7 @@ data class Illustration(
     val id: String = uid(),
     val title: String = "",
     val description: String = "",
+    val originId: String = "",
 )
 
 data class RemovedChapter(
@@ -215,6 +216,7 @@ data class Library(
     val avatar: String = "",
     val gender: String = "",
     val birthday: String = "",
+    val materials: MaterialLibrary = MaterialLibrary(),
 ) {
     val folderNames
         get() = (folders + books.filterNot { it.trash }.map { it.folder }).filter { it.isNotBlank() }.distinct()

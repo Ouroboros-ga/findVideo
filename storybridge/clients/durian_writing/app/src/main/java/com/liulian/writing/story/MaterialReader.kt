@@ -49,6 +49,7 @@ internal fun MaterialReader(
     reference: ReferenceVolume? = null,
     initialSearch: String = "",
     onCover: () -> Unit = {},
+    globalMode: Boolean = false,
 ) {
     val contents = rememberLazyListState()
     var search by remember { mutableStateOf(if (reference?.title?.contains(initialSearch, true) == true) "" else initialSearch) }
@@ -127,12 +128,14 @@ internal fun MaterialReader(
                     Text("原文件：${picture.name}", Modifier.padding(vertical = 12.dp), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val covered = book.coverImage == picture.image
-                    LineButton({
-                        save(book.copy(coverImage = picture.image))
-                        close()
-                        onCover()
-                    }, Modifier.fillMaxWidth(), enabled = !covered) { Text(if (covered) "已是本书封面" else "设为本书封面") }
+                    if (!globalMode) {
+                        val covered = book.coverImage == picture.image
+                        LineButton({
+                            save(book.copy(coverImage = picture.image))
+                            close()
+                            onCover()
+                        }, Modifier.fillMaxWidth(), enabled = !covered) { Text(if (covered) "已是本书封面" else "设为本书封面") }
+                    }
                 }
             }
         }
@@ -146,7 +149,7 @@ internal fun MaterialReader(
             }
         }
         if (editing) {
-            MaterialEditor(title, text, font, picture != null, reference != null, note?.chapterId, book,
+            MaterialEditor(title, text, font, picture != null, reference != null && !globalMode, note?.chapterId, book,
                 cancel = { editing = false }) { label, body, from ->
                 if (picture != null) {
                     save(book.copy(images = book.images.map {
@@ -164,7 +167,14 @@ internal fun MaterialReader(
             }
         }
         if (deleting) {
-            Confirm(if (reference == null) "删除这份素材？" else "删除这一章？", "保留正文和原文件。", { deleting = false }) {
+            val deleteTitle =
+                when {
+                    globalMode && reference == null -> "删除这份全局素材？"
+                    reference == null -> "删除这份素材？"
+                    else -> "删除这一章？"
+                }
+            val deleteBody = if (globalMode) "不影响已导入各作品中的副本。" else "保留正文和原文件。"
+            Confirm(deleteTitle, deleteBody, { deleting = false }) {
                 save(book.copy(
                     images = book.images.filterNot { it.id == imageId },
                     story = book.story.copy(knowledge = book.story.knowledge.filterNot { it.id == note?.id }),

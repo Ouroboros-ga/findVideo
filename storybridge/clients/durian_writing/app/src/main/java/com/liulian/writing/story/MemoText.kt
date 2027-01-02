@@ -11,6 +11,7 @@ data class LooseMemo(
     val text: String = "",
     val ink: Int = DEFAULT_MEMO_INK,
     val inks: List<MemoInk> = emptyList(),
+    val originId: String = "",
 )
 
 // 章节便签直接读写章节本身以免在素材库里留下另一份旧稿

@@ -30,6 +30,7 @@ class MaterialReaderScreenTest {
         ))
         runOnIdle { vm.edit(vm.book.copy(title = "长桥夜雨", images = listOf(photo)).addReference(novel)) }
         onNodeWithText("素材库").performClick()
+        onNodeWithText("作品素材").performClick()
         onNodeWithText("参考小说 · 3 章").assertIsDisplayed()
         onNodeWithText("图片素材").performClick()
         onNodeWithContentDescription("编辑素材").performClick()

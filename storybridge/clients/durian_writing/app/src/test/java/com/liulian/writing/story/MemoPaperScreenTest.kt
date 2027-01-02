@@ -25,6 +25,7 @@ class MemoPaperScreenTest {
         val initial = LooseMemo(title = "渡口的伏笔", text = "雨停之前，", ink = 1)
         runOnIdle { vm.edit(vm.book.copy(memos = listOf(initial))) }
         onNode(hasText("素材库") and hasClickAction()).performClick()
+        onNodeWithText("作品素材").performClick()
         onNodeWithText(initial.title).performClick()
         fun pen(name: String) {
             onNodeWithContentDescription("字体颜色").performClick()
@@ -64,6 +65,7 @@ class MemoPaperScreenTest {
         }
 
         onNode(hasText("素材库") and hasClickAction()).performClick()
+        onNodeWithText("作品素材").performClick()
         for (theme in listOf(InkTheme.Ink, InkTheme.Paper)) {
             runOnIdle { vm.save(vm.library.copy(theme = theme.id)) }
             mainClock.advanceTimeBy(500)

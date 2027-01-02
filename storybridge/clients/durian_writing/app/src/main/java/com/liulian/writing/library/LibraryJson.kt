@@ -63,10 +63,12 @@ fun Book.json(local: Boolean = false) =
             JSONObject().put("id", note.id).put("title", note.title).put("text", note.text)
                 .apply { if (note.ink != DEFAULT_MEMO_INK) put("memoInk", note.ink) }
                 .apply { putInks(note.inks) }
+                .apply { if (note.originId.isNotEmpty()) put("originId", note.originId) }
         })
         .put("images", images.jsonRows {
             JSONObject().put("name", it.name).put("image", it.image).put("id", it.id)
                 .put("title", it.title).put("description", it.description)
+                .apply { if (it.originId.isNotEmpty()) put("originId", it.originId) }
         })
         .put(
             "removed",
@@ -125,6 +127,77 @@ fun Book.json(local: Boolean = false) =
             },
         )
 
+fun MaterialLibrary.json(): JSONObject =
+    JSONObject()
+        .put(
+            "knowledge",
+            knowledge.jsonRows {
+                JSONObject()
+                    .put("id", it.id)
+                    .put("title", it.title)
+                    .put("content", it.content)
+                    .put("sourceTitle", it.sourceTitle)
+            },
+        )
+        .put(
+            "images",
+            images.jsonRows {
+                JSONObject()
+                    .put("id", it.id)
+                    .put("name", it.name)
+                    .put("image", it.image)
+                    .put("title", it.title)
+                    .put("description", it.description)
+            },
+        )
+        .put(
+            "memos",
+            memos.jsonRows { note ->
+                JSONObject()
+                    .put("id", note.id)
+                    .put("title", note.title)
+                    .put("text", note.text)
+                    .apply { if (note.ink != DEFAULT_MEMO_INK) put("memoInk", note.ink) }
+                    .apply { putInks(note.inks) }
+            },
+        )
+
+fun parseMaterialLibrary(o: JSONObject?): MaterialLibrary {
+    if (o == null) return MaterialLibrary()
+    val knowledge =
+        o.optJSONArray("knowledge")?.objects().orEmpty().map { row ->
+            Knowledge(
+                title = row.optString("title"),
+                content = row.optString("content"),
+                chapterId = null,
+                id = row.optString("id").ifBlank { uid() },
+                sourceTitle = row.optString("sourceTitle"),
+            )
+        }
+    val images =
+        o.optJSONArray("images")?.objects().orEmpty().map { row ->
+            Illustration(
+                name = row.optString("name"),
+                image = row.optString("image"),
+                id = row.optString("id").ifBlank { uid() },
+                title = row.optString("title"),
+                description = row.optString("description"),
+            )
+        }
+    val memos =
+        o.optJSONArray("memos")?.objects().orEmpty().map { row ->
+            val text = row.optString("text")
+            LooseMemo(
+                id = row.optString("id").ifBlank { uid() },
+                title = row.optString("title"),
+                text = text,
+                ink = row.memoInkIndex(),
+                inks = row.readInks(text.length),
+            )
+        }
+    return MaterialLibrary(knowledge = knowledge, images = images, memos = memos)
+}
+
 fun Library.encode() =
     JSONObject()
         .put("version", 1)
@@ -139,6 +212,7 @@ fun Library.encode() =
         .put("gender", gender)
         .put("birthday", birthday)
         .put("prompts", prompts.jsonRows { it.json() })
+        .apply { if (!materials.isEmpty) put("materials", materials.json()) }
         .toString()
 
 // 导入副本时要给章节换新编号并把相关的引用一起换掉
@@ -237,13 +311,22 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
         chats,
         !fresh && o.optBoolean("trash"),
         o.optString("folder"),
-        parseStory(o.optJSONObject("story"), remap),
+        parseStory(o.optJSONObject("story"), remap).let { st ->
+            if (fresh) st.copy(knowledge = st.knowledge.map { it.copy(originId = "") }) else st
+        },
         removed,
         o.optInt("cover").coerceIn(0, 3),
         o.optString("blurb"),
         o.optString("coverImage"),
         o.optJSONArray("images")?.objects().orEmpty().map {
-            Illustration(it.getString("name"), it.getString("image"), id(it), it.optString("title"), it.optString("description"))
+            Illustration(
+                it.getString("name"),
+                it.getString("image"),
+                id(it),
+                it.optString("title"),
+                it.optString("description"),
+                originId = if (fresh) "" else it.optString("originId"),
+            )
         },
         cards.map { it.copy(id = cardMap.getValue(it.id)) },
         autoMemory = o.optBoolean("autoMemory", true),
@@ -251,7 +334,14 @@ fun parseBook(o: JSONObject, fresh: Boolean = false): Book {
         trashedAt = if (!fresh && o.optBoolean("trash")) o.optLong("trashedAt").coerceAtLeast(0L) else 0L,
         memos = o.optJSONArray("memos")?.objects().orEmpty().map {
             val text = it.optString("text")
-            LooseMemo(id(it), it.optString("title"), text, it.memoInkIndex(), it.readInks(text.length))
+            LooseMemo(
+                id(it),
+                it.optString("title"),
+                text,
+                it.memoInkIndex(),
+                it.readInks(text.length),
+                originId = if (fresh) "" else it.optString("originId"),
+            )
         }.also { notes -> require(notes.map { it.id }.distinct().size == notes.size) { "便签编号重复" } },
     )
 }
@@ -274,5 +364,6 @@ fun decodeLibrary(text: String): Library {
         o.optString("avatar"),
         o.optString("gender"),
         o.optString("birthday"),
+        parseMaterialLibrary(o.optJSONObject("materials")),
     )
 }

@@ -237,6 +237,13 @@ internal fun ImportPreview(vm: Notebook, incoming: Book, backup: Boolean) {
             ) {
                 Text("参考小说 · 只加入知识库")
             }
+            LineButton(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !vm.busy,
+                onClick = vm::acceptImportToGlobal,
+            ) {
+                Text("参考小说 · 加入总素材库")
+            }
             Text("《${vm.book.title}》提问时会向模型发送匹配片段。", style = MaterialTheme.typography.bodySmall)
         }
     }

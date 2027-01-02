@@ -146,5 +146,8 @@ internal object LibraryBackup {
             ids(book.images.map { it.id })
             ids(book.memos.map { it.id })
         }
+        ids(library.materials.knowledge.map { it.id })
+        ids(library.materials.images.map { it.id })
+        ids(library.materials.memos.map { it.id })
     }
 }
