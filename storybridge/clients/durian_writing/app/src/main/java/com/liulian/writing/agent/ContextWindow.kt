@@ -19,10 +19,25 @@ data class TurnUsage(
     val outputReports: Int = reports,
     // 最近一次成功请求的实际输出 / 请求总耗时（含首包等待，不含工具执行）。
     val tokensPerSecond: Double? = null,
+    // 记录最近一次实测用量对应的模型与窗口上限，切换模型/渠道时避免旧 last 错除新窗口。
+    val lastModel: String = "",
+    val lastLimit: Int = 0,
 ) {
-    fun record(response: JSONObject, elapsedNanos: Long = 0): TurnUsage {
+    fun measuredLastFor(model: String, contextLimit: Int): Int {
+        if (reports <= 0 || last <= 0 || contextLimit <= 0) return 0
+        if (lastModel.isNotEmpty() && model.isNotEmpty() && lastModel != model) return 0
+        if (lastLimit > 0 && lastLimit != contextLimit) return 0
+        return last
+    }
+
+    fun record(
+        response: JSONObject,
+        elapsedNanos: Long = 0,
+        model: String = "",
+        contextLimit: Int = 0,
+    ): TurnUsage {
         val usage = response.modelUsage()?.tokenCounts()
-            ?: return copy(calls = calls + 1, last = 0, tokensPerSecond = null)
+            ?: return copy(calls = calls + 1, last = 0, tokensPerSecond = null, lastModel = "", lastLimit = 0)
         val total = input + usage.input
         val covered = cacheInput + if (usage.cached != null) usage.input else 0
         return TurnUsage(
@@ -36,6 +51,8 @@ data class TurnUsage(
             cacheInput = covered,
             outputReports = outputReports + if (usage.output != null) 1 else 0,
             tokensPerSecond = usage.output?.takeIf { it > 0 && elapsedNanos > 0 }?.let { it * 1e9 / elapsedNanos },
+            lastModel = model.trim(),
+            lastLimit = contextLimit.coerceAtLeast(0),
         )
     }
 
@@ -51,6 +68,10 @@ data class TurnUsage(
             .put("cacheInput", cacheInput)
             .put("outputReports", outputReports)
             .put("tokensPerSecond", tokensPerSecond)
+            .apply {
+                if (lastModel.isNotEmpty()) put("lastModel", lastModel)
+                if (lastLimit > 0) put("lastLimit", lastLimit)
+            }
 }
 
 internal fun JSONObject?.usageStats(): TurnUsage {
@@ -72,6 +93,8 @@ internal fun JSONObject?.usageStats(): TurnUsage {
         cacheInput = if (valid) covered else 0,
         outputReports = optInt("outputReports", reports).coerceIn(0, reports),
         tokensPerSecond = optDouble("tokensPerSecond").takeIf { it.isFinite() && it > 0 },
+        lastModel = optString("lastModel").trim(),
+        lastLimit = optInt("lastLimit").coerceAtLeast(0),
     )
 }
 
@@ -117,6 +140,55 @@ internal class ContextTooLarge(message: String) : Exception(message)
 internal data class WindowStats(val system: Int, val messages: Int, val tools: Int, val images: Int = 0) {
     val total
         get() = system + messages + tools + images
+}
+
+/** 混合上下文读数：优先采用当前模型有效实测 usage.last 并叠加本轮新增增量，否则回退静态估算。 */
+internal data class ContextReading(
+    val tokens: Int,
+    val limit: Int,
+    val measured: Boolean,
+    val measuredBase: Int = 0,
+    val pendingDelta: Int = 0,
+) {
+    val fraction: Float
+        get() = if (limit <= 0) 0f else (tokens.toFloat() / limit).coerceAtLeast(0f)
+
+    val clampedFraction: Float
+        get() = fraction.coerceIn(0f, 1f)
+
+    val percentText: String
+        get() =
+            when {
+                tokens <= 0 || limit <= 0 -> "…"
+                fraction < .01f -> "<1%"
+                else -> "${(clampedFraction * 100).toInt()}%"
+            }
+}
+
+internal fun resolveContextReading(
+    usage: TurnUsage,
+    estimated: WindowStats,
+    model: String,
+    contextLimit: Int,
+    inTurnDeltaTokens: Int = 0,
+): ContextReading {
+    val base = usage.measuredLastFor(model, contextLimit)
+    if (base > 0) {
+        val delta = inTurnDeltaTokens.coerceAtLeast(0)
+        val combined = (base.toLong() + delta).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        return ContextReading(
+            tokens = combined,
+            limit = contextLimit,
+            measured = true,
+            measuredBase = base,
+            pendingDelta = delta,
+        )
+    }
+    return ContextReading(
+        tokens = estimated.total.coerceAtLeast(0),
+        limit = contextLimit,
+        measured = false,
+    )
 }
 
 internal fun inputBudget(limit: Int) = limit - (limit / 5).coerceIn(1800, 8192)

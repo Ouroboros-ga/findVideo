@@ -515,12 +515,12 @@ private fun MessageBlock(
     val reply = remember(sections) { sections.joinToString("\n\n") { it.plain } }
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.user) Alignment.End else Alignment.Start) {
-        val groups = remember(message.details) { message.details.withIndex().groupBy { it.value.position } }
-        for (i in 0..message.steps.size) {
-            groups[i]?.forEach { (index, d) ->
+        if (message.steps.isNotEmpty()) {
+            ToolRunGroup(message.steps, message.details, running = pending)
+        } else if (message.details.isNotEmpty()) {
+            message.details.forEachIndexed { index, d ->
                 key(index) { AgentDisclosure(d.label, d.details, d.change) }
             }
-            if (i < message.steps.size) ToolStep(message.steps[i])
         }
         if (pending && message.text.isBlank()) InkProgress(Modifier.width(80.dp).padding(top = 10.dp))
         if (message.user && message.contextIds.isNotEmpty()) {

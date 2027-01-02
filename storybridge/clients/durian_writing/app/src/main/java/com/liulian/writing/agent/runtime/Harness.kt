@@ -8,7 +8,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
-private val profileFiles = listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs", "cordis.patch.yml", "package.json", "plugins.mjs")
+private val profileFiles = listOf("agent.mjs", "bridge.mjs", "openai.mjs", "book.mjs", "cordis.patch.yml", "package.json", "plugins.mjs", "tool_registry.mjs")
 private const val release62 = "c62bc6a1ea77a06adac39fb644018aa578b0187799e37e04027704cdb357a920"
 private val turnDirectory = Regex("turn-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
@@ -80,6 +80,20 @@ internal class Harness(private val app: Application, private val scope: Coroutin
         else -> "未安装"
     }
 
+    private fun hasCompatibleBaseRuntime(dir: File): Boolean = runCatching {
+        val fs = dir.resolve("rootfs")
+        val home = fs.resolve("root")
+        val pkg = fs.resolve(linuxPackage)
+        if (!dir.isDirectDirectoryIn(root) || !fs.isDirectDirectoryIn(dir) || !home.isDirectDirectoryIn(fs)) return false
+        if (!dir.resolve("bytes").isFile) return false
+        val meta = JSONObject(pkg.resolve("package.json").readText())
+        meta.getString("name") == "@deepseek-ai/dsh" &&
+            meta.getString("version") == dshVersion &&
+            fs.resolve("opt/node/bin/node").isFile &&
+            fs.resolve("usr/bin/bash").isFile &&
+            pkg.resolve("lib/bin.js").isFile
+    }.getOrDefault(false)
+
     private fun packageVersion(dir: File): String {
         val fs = dir.resolve("rootfs")
         check(dir.isDirectDirectoryIn(root) && fs.isDirectDirectoryIn(dir))
@@ -101,20 +115,25 @@ internal class Harness(private val app: Application, private val scope: Coroutin
                 check(previous.renameTo(installed))
             }
             val marker = installed.resolve("installed")
-            // 1.0.2 的 Ubuntu、Node、DSH 层未变。标记最后写入，中断后逐文件重试。
-            if (marker.isFile && marker.readText() == "$abi-$release62") {
+            // Ubuntu、Node、DSH 基础层未变时原地原子热替换全部桥接文件，无需重装 264MB 运行时。
+            val currentMarker = if (marker.isFile) marker.readText().trim() else ""
+            val canHotSwapBridge =
+                currentMarker.isNotEmpty() &&
+                    currentMarker != build &&
+                    (currentMarker == "$abi-$release62" || (currentMarker.startsWith("$abi-") && hasCompatibleBaseRuntime(installed)))
+            if (canHotSwapBridge) {
                 val fs = installed.resolve("rootfs")
                 val home = fs.resolve("root")
                 check(installed.isDirectDirectoryIn(root) && fs.isDirectDirectoryIn(installed) && home.isDirectDirectoryIn(fs))
                 for (name in profileFiles) {
                     val tmp = File.createTempFile("bridge-", ".tmp", home)
                     app.assets.open("bridge/$name").use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                    Files.move(tmp.toPath(), home.resolve(name).toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                    Files.move(tmp.toPath(), home.resolve(name).toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 }
                 packageVersion(installed)
                 val tmp = File.createTempFile("build-", ".tmp", installed)
                 tmp.writeText(build)
-                Files.move(tmp.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                Files.move(tmp.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             }
             if (!marker.isFile || marker.readText() != build) return@runCatching false
             version = packageVersion(installed)

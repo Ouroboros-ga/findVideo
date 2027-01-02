@@ -49,7 +49,7 @@
     - id: agent-loop
       name: '@deepseek-ai/dsh-agent-loop'
       config:
-        maxParallelToolCalls: 1
+        maxParallelToolCalls: 4
     - id: writing
       name: '../../../agent.mjs'
       inject: [agentLoop, appExit, webServer, connection]

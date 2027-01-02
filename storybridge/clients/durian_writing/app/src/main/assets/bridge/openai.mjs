@@ -1,7 +1,12 @@
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 
-const maxRounds = 8
+const DEFAULT_MAX_ROUNDS = 28
+const DEFAULT_MAX_ARGUMENTS_LENGTH = 131072
+
+function positiveInt(value, fallback) {
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback
+}
 
 function toWire(message) {
   const { role, content } = message
@@ -28,7 +33,7 @@ function nonempty(value) {
 }
 
 // 把模型的一次完整回复拆成智能体按顺序接收的消息片段
-function* completionChunks(response) {
+function* completionChunks(response, maxArgumentsLength = DEFAULT_MAX_ARGUMENTS_LENGTH) {
   if (response?.error) throw Error(response.error.message || '模型请求失败')
   const choice = response?.choices?.[0]
   const message = choice?.message
@@ -59,7 +64,7 @@ function* completionChunks(response) {
       call.type !== 'function' ||
       !nonempty(fn?.name) ||
       typeof fn.arguments !== 'string' ||
-      fn.arguments.length > 4096
+      fn.arguments.length > maxArgumentsLength
     )
       throw Error('模型返回的工具调用无效')
     ids.add(call.id)
@@ -68,7 +73,9 @@ function* completionChunks(response) {
   yield { type: 'finish', reason: { kind: calls.length ? 'tool-calls' : 'stop' } }
 }
 
-export function openAI(sendRequest) {
+export function openAI(sendRequest, options = {}) {
+  const maxRounds = positiveInt(options?.maxRounds, DEFAULT_MAX_ROUNDS)
+  const maxArgumentsLength = positiveInt(options?.maxArgumentsLength, DEFAULT_MAX_ARGUMENTS_LENGTH)
   let rounds = 0
   async function* stream(request) {
     if (!isAgentLoopRequest(request)) throw Error('拒绝非官方循环生成的请求')
@@ -78,7 +85,7 @@ export function openAI(sendRequest) {
       messages: request.messages.map(toWire),
       tools: request.tools.map(schema => ({ type: 'function', function: schema })),
     }
-    yield* completionChunks(await sendRequest(body))
+    yield* completionChunks(await sendRequest(body), maxArgumentsLength)
   }
   return { stream }
 }

@@ -133,19 +133,28 @@ private fun RowScope.ToolLink(icon: ImageVector, label: String, open: () -> Unit
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContextSummary(vm: Notebook, open: () -> Unit) {
-    // 累计输入跨越多次调用，不代表一次占用。缺少本次回传时才展示下轮估算。
-    val usage = vm.book.chat.usage
-    val reported = usage.reports > 0 && usage.last > 0
-    val count = if (reported) usage.last else estimatedContext(vm).total
+    // 累计输入跨越多次调用，不代表一次占用。优先采用当前模型实测输入（运行中叠加新增增量），无实测时回退下轮估算。
+    val usage = vm.displayUsage
     val limit = vm.route.contextLimit
-    val fraction = count.toFloat() / limit
+    val reading =
+        resolveContextReading(
+            usage = usage,
+            estimated = estimatedContext(vm),
+            model = vm.route.model,
+            contextLimit = limit,
+            inTurnDeltaTokens = if (vm.busy) vm.liveContextDelta else 0,
+        )
+    val count = reading.tokens
+    val fraction = reading.clampedFraction
     val c = MaterialTheme.colorScheme
     val ink = if (fraction > .8f) c.error else c.primary
-    val percent = when {
-        count == 0 -> "…"
-        fraction < .01f -> "<1%"
-        else -> "${(fraction * 100).toInt()}%"
-    }
+    val percent = reading.percentText
+    val caption =
+        when {
+            reading.measured && reading.pendingDelta > 0 -> "实测上下文 / 窗口上限"
+            reading.measured -> "上次输入 / 当前窗口"
+            else -> "下次输入估算"
+        }
     Column(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -158,7 +167,7 @@ private fun ContextSummary(vm: Notebook, open: () -> Unit) {
         InkProgress(Modifier.fillMaxWidth(), progress = { fraction }, color = ink)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
-                if (reported) "上次输入 / 当前窗口" else "下次输入估算",
+                caption,
                 Modifier.padding(end = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = c.onSurfaceVariant,

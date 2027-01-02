@@ -7,6 +7,7 @@ import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { bookTools } from './book.mjs'
 import { openAI } from './openai.mjs'
 import { expectedEntries } from './plugins.mjs'
+import { createToolRegistry } from './tool_registry.mjs'
 
 export const name = 'writing'
 export const inject = ['llm', 'tools', 'agents', 'sessions', 'agentLoop', 'webServer', 'connection', 'appExit']
@@ -26,6 +27,9 @@ async function run(ctx, input, { signal, emit, exchange }) {
     while (body.messages[0]?.role === 'system') prefix.push(body.messages.shift())
     body.messages.unshift(...prefix, ...input.history)
     return exchange('request', JSON.stringify(body))
+  }, {
+    maxRounds: input.maxRounds ?? input.options?.maxRounds,
+    maxArgumentsLength: input.maxArgumentsLength ?? input.options?.maxArgumentsLength,
   })
   class AndroidAdapter extends LlmAdapter {
     stream(options) { return transport.stream(options) }
@@ -47,22 +51,13 @@ async function run(ctx, input, { signal, emit, exchange }) {
     signal.addEventListener('abort', cancel, { once: true })
     await agent.whenIdle()
     signal.throwIfAborted()
-    const localNames = new Set()
-    let budget = 16
-    for (const entry of tools.getAll()) {
-      const { name, description, parameters } = entry
-      if (!name.startsWith('mcp_')) localNames.add(name)
-      agent.ctx.tools.register({ name, description, parameters,
-        output: { schema: { type: 'object' }, render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-        async execute(args) {
-          signal.throwIfAborted()
-          if (--budget < 0) throw Error('工具调用已达上限')
-          const value = await entry.read(args)
-          emit('trace', entry.label(args))
-          return value
-        },
-      })
-    }
+    const registry = createToolRegistry({
+      limits: input.toolLimits ?? input.limits ?? input.options?.toolLimits,
+      signal,
+      emit,
+    })
+    registry.registerAll(tools.getAll())
+    const localNames = registry.attachToAgent(agent)
     let answer, reason
     agent.ctx.on('session/event', (session, event) => {
       if (session !== agent.session || signal.aborted) return
@@ -77,7 +72,7 @@ async function run(ctx, input, { signal, emit, exchange }) {
     await agent.whenIdle()
     signal.throwIfAborted()
     await ctx.sessions.flush(agent.session)
-    if (reason?.kind !== 'completed' || !answer?.trim() || budget < 0) throw Error('Incomplete turn')
+    if (reason?.kind !== 'completed' || !answer?.trim()) throw Error('Incomplete turn')
     tools.publish()
     return answer
   } finally {
@@ -90,25 +85,33 @@ async function serve(ctx, ws) {
   const controller = new AbortController()
   const { signal } = controller
   let waiting
+  const queue = []
   // OkHttp bounds its outgoing queue. Large manuscript snapshots arrive as a
   // series of '+' text slices and a final '=' slice before the first exchange.
   let slices = []
   let inputBytes = 0
+  function pump() {
+    if (waiting || !queue.length || signal.aborted) return
+    const next = queue.shift()
+    waiting = next
+    emit(next.type, next.payload)
+  }
   function abort() {
     slices = undefined
     controller.abort()
     waiting?.reject(signal.reason)
     waiting = undefined
+    while (queue.length) queue.shift().reject(signal.reason)
   }
   function emit(type, value) {
     if (!signal.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, value }))
   }
   function exchange(type, payload) {
     signal.throwIfAborted()
-    if (waiting) throw Error('Overlapping requests')
-    waiting = Promise.withResolvers()
-    emit(type, payload)
-    return waiting.promise
+    const item = { type, payload, ...Promise.withResolvers() }
+    queue.push(item)
+    pump()
+    return item.promise
   }
   ws.once('close', abort)
   ws.on('error', abort)
@@ -128,8 +131,10 @@ async function serve(ctx, ws) {
     if (reply?.type === 'cancel') return abort()
     if (slices?.length && !last) return abort()
     slices = undefined
-    waiting.resolve(reply)
+    const current = waiting
     waiting = undefined
+    current.resolve(reply)
+    pump()
   })
   try {
     const input = await exchange('ready', getDshRuntimeVersion())

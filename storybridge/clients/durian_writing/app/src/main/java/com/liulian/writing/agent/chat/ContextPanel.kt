@@ -81,7 +81,15 @@ internal fun estimatedContext(vm: Notebook): WindowStats {
 @Composable
 internal fun ContextGauge(vm: Notebook, show: () -> Unit) {
     val stats = estimatedContext(vm)
-    val fraction = (stats.total.toFloat() / vm.route.contextLimit).coerceIn(0f, 1f)
+    val reading =
+        resolveContextReading(
+            usage = vm.displayUsage,
+            estimated = stats,
+            model = vm.route.model,
+            contextLimit = vm.route.contextLimit,
+            inTurnDeltaTokens = if (vm.busy) vm.liveContextDelta else 0,
+        )
+    val fraction = reading.clampedFraction
     val c = MaterialTheme.colorScheme
     val ink = if (fraction > .8f) c.error else c.primary
     Box(
@@ -96,7 +104,7 @@ internal fun ContextGauge(vm: Notebook, show: () -> Unit) {
             trackColor = c.outline.copy(alpha = .38f),
         )
         Text(
-            if (stats.total == 0) "…" else "${(fraction * 100).toInt()}%",
+            reading.percentText,
             fontSize = 10.sp,
             color = ink,
             maxLines = 1,
@@ -110,9 +118,17 @@ internal fun ContextPanel(vm: Notebook) {
     val stats = estimatedContext(vm)
     val book = vm.book
     val chat = book.chat
-    val usage = chat.usage
+    val usage = vm.displayUsage
     val limit = vm.route.contextLimit
-    val fraction = stats.total.toFloat() / limit
+    val reading =
+        resolveContextReading(
+            usage = usage,
+            estimated = stats,
+            model = vm.route.model,
+            contextLimit = limit,
+            inTurnDeltaTokens = if (vm.busy) vm.liveContextDelta else 0,
+        )
+    val fraction = reading.fraction
     val c = MaterialTheme.colorScheme
     val ink = if (fraction > .8f) c.error else c.primary
     Column(
@@ -121,25 +137,29 @@ internal fun ContextPanel(vm: Notebook) {
     ) {
         PaperPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Secondary("预计用量")
+                Secondary(if (reading.measured) "实测上下文 / 窗口上限" else "预计用量")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (stats.total == 0) "…" else "${(fraction * 100).toInt()}%",
+                        reading.percentText,
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.headlineMedium,
                         color = ink,
                     )
                     Text(
-                        "${stats.total.shortTokens()} / ${limit.shortTokens()} tokens",
+                        "${reading.tokens.shortTokens()} / ${limit.shortTokens()} tokens",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                InkProgress(Modifier.fillMaxWidth(), progress = { fraction }, color = ink)
+                InkProgress(Modifier.fillMaxWidth(), progress = { reading.clampedFraction }, color = ink)
+                if (reading.measured && reading.pendingDelta > 0) {
+                    Secondary("实测基线 ${reading.measuredBase.shortTokens()}  ·  本轮新增估算 +${reading.pendingDelta.shortTokens()}")
+                }
                 Secondary(
-                    "系统与书稿 ${stats.system.shortTokens()}  ·  工具 ${stats.tools.shortTokens()}  ·  消息 ${stats.messages.shortTokens()}" +
+                    (if (reading.measured) "静态预估参考：系统与书稿 " else "系统与书稿 ") +
+                        "${stats.system.shortTokens()}  ·  工具 ${stats.tools.shortTokens()}  ·  消息 ${stats.messages.shortTokens()}" +
                         if (stats.images > 0) "  ·  视觉 ${stats.images.shortTokens()}" else ""
                 )
-                if (stats.total > inputBudget(limit))
+                if (reading.tokens > inputBudget(limit))
                     Text("接近上限，发送时将自动精简", color = ink, style = MaterialTheme.typography.bodySmall)
                 if (!chat.isStudioChat) {
                     HorizontalDivider()
