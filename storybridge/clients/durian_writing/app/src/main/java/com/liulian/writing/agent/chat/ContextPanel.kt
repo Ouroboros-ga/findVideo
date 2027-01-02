@@ -69,31 +69,28 @@ internal fun estimatedContext(vm: Notebook): WindowStats {
                         }
                 }
         }
-    val stats by
+    val limit = vm.route.contextLimit
+    return key(book.id, book.chat.id, vm.models.selected, vm.route.model, limit) {
         produceState(WindowStats(0, 0, 0), book, cards, style, schemas) {
             delay(110)
             value =
-                withContext(Dispatchers.Default) { book.windowEstimate(style, book.chat.requestText(cards), schemas) }
-        }
-    return stats
+                withContext(Dispatchers.Default) { book.windowEstimate(style, book.chat.requestText(cards), schemas, limit) }
+        }.value
+    }
 }
 
 @Composable
 internal fun ContextGauge(vm: Notebook, show: () -> Unit) {
     val stats = estimatedContext(vm)
-    val reading =
-        resolveContextReading(
-            usage = vm.displayUsage,
-            estimated = stats,
-            model = vm.route.model,
-            contextLimit = vm.route.contextLimit,
-            inTurnDeltaTokens = if (vm.busy) vm.liveContextDelta else 0,
-        )
+    val reading = vm.contextReading(stats)
     val fraction = reading.clampedFraction
     val c = MaterialTheme.colorScheme
     val ink = if (fraction > .8f) c.error else c.primary
     Box(
-        Modifier.size(48.dp).clickable(role = Role.Button, onClick = show).semantics { contentDescription = "上下文用量" },
+        Modifier.size(48.dp).clickable(role = Role.Button, onClick = show).semantics {
+            contentDescription = "上下文用量"
+            stateDescription = "${if (reading.measured) "上次主请求实测" else "估算"} ${reading.tokens} / ${reading.limit} tokens"
+        },
         contentAlignment = Alignment.Center,
     ) {
         CircularProgressIndicator(
@@ -105,7 +102,7 @@ internal fun ContextGauge(vm: Notebook, show: () -> Unit) {
         )
         Text(
             reading.percentText,
-            fontSize = 10.sp,
+            fontSize = if (reading.percentText.length > 4) 8.sp else 10.sp,
             color = ink,
             maxLines = 1,
             fontWeight = FontWeight.Medium,
@@ -120,14 +117,7 @@ internal fun ContextPanel(vm: Notebook) {
     val chat = book.chat
     val usage = vm.displayUsage
     val limit = vm.route.contextLimit
-    val reading =
-        resolveContextReading(
-            usage = usage,
-            estimated = stats,
-            model = vm.route.model,
-            contextLimit = limit,
-            inTurnDeltaTokens = if (vm.busy) vm.liveContextDelta else 0,
-        )
+    val reading = vm.contextReading(stats)
     val fraction = reading.fraction
     val c = MaterialTheme.colorScheme
     val ink = if (fraction > .8f) c.error else c.primary
@@ -137,7 +127,7 @@ internal fun ContextPanel(vm: Notebook) {
     ) {
         PaperPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Secondary(if (reading.measured) "实测上下文 / 窗口上限" else "预计用量")
+                Secondary(if (reading.measured) "上次主请求输入实测" else "下次输入估算")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         reading.percentText,
@@ -146,14 +136,11 @@ internal fun ContextPanel(vm: Notebook) {
                         color = ink,
                     )
                     Text(
-                        "${reading.tokens.shortTokens()} / ${limit.shortTokens()} tokens",
+                        "${reading.tokens} / $limit tokens",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
                 InkProgress(Modifier.fillMaxWidth(), progress = { reading.clampedFraction }, color = ink)
-                if (reading.measured && reading.pendingDelta > 0) {
-                    Secondary("实测基线 ${reading.measuredBase.shortTokens()}  ·  本轮新增估算 +${reading.pendingDelta.shortTokens()}")
-                }
                 Secondary(
                     (if (reading.measured) "静态预估参考：系统与书稿 " else "系统与书稿 ") +
                         "${stats.system.shortTokens()}  ·  工具 ${stats.tools.shortTokens()}  ·  消息 ${stats.messages.shortTokens()}" +

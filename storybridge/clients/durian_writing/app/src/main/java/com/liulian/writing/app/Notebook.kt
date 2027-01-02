@@ -103,12 +103,15 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         private set
     internal var resuming by mutableStateOf(false)
         private set
-    internal var liveUsage by mutableStateOf<TurnUsage?>(null)
-        private set
-    internal var liveContextDelta by mutableIntStateOf(0)
-        private set
+    private var liveContext by mutableStateOf<Pair<ContextScope, TurnUsage>?>(null)
+    private val contextScope: ContextScope
+        get() = ContextScope(book.id, book.chat.id, models.selected, route.endpoint, route.model, route.contextLimit)
+
     internal val displayUsage: TurnUsage
-        get() = liveUsage ?: book.chat.usage
+        get() = liveContext?.takeIf { it.first == contextScope }?.second ?: book.chat.usage
+
+    internal fun contextReading(estimate: WindowStats) = displayUsage.contextReading(contextScope, estimate)
+
     private var checkpoint: ((Library) -> Library)? = null
     private fun queueSave(value: Library) {
         queue.trySend(SaveRequest(checkpoint?.invoke(value) ?: value))
@@ -201,6 +204,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun persist(value: Library, now: Boolean) {
+        if (!value.book.sameChat(book)) liveContext = null
         library = value
         pending?.cancel()
         if (now) {
@@ -227,6 +231,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 val result = CompletableDeferred<Unit>()
                 queue.trySend(SaveRequest(value, result)).getOrThrow()
                 result.await()
+                liveContext = null
                 library = value
                 error = ""
                 fileToSave = null
@@ -314,12 +319,8 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 accountStore.commit(r)
-                val changed = models.model != r.model || models.route.contextLimit != r.route.contextLimit
                 models = r
-                if (changed && !busy) {
-                    liveUsage = null
-                    liveContextDelta = 0
-                }
+                liveContext = liveContext?.takeIf { it.first == contextScope }
                 done()
             } catch (_: Exception) {
                 notify("安全存储失败，设置未更改")
@@ -352,6 +353,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
             return false
         }
         if (!harness.requireEnabled()) return false
+        val turnScope = contextScope
         val http = ModelClient(model, modelTransport, parent.chat.id)
         var child =
             thread.copy(
@@ -375,8 +377,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         talkingTo = id
         busy = true
         partial = ""
-        liveUsage = usage
-        liveContextDelta = 0
+        liveContext = turnScope to usage
         store(true)
         beginTransfer()
         run = viewModelScope.launch {
@@ -421,12 +422,11 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                     viewModelScope.launch { if (talkingTo == id && client === http) partial = text }
                                 }
                             }
-                            usage = usage.record(JSONObject(reply), elapsed.inWholeNanoseconds, model.model, model.contextLimit)
+                            usage = usage.record(JSONObject(reply), elapsed.inWholeNanoseconds, main = false)
                             val snapshotUsage = usage
                             withContext(Dispatchers.Main.immediate) {
-                                if (talkingTo == id && client === http) {
-                                    liveUsage = snapshotUsage
-                                    liveContextDelta = 0
+                                if (talkingTo == id && client === http && book.sameChat(parent)) {
+                                    liveContext = turnScope to snapshotUsage
                                 }
                             }
                             reply
@@ -445,8 +445,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 client = null
                 talkingTo = null
                 partial = ""
-                liveUsage = null
-                liveContextDelta = 0
+                liveContext = null
                 busy = false
                 endTransfer()
             }
@@ -544,6 +543,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         val options = workspace.options(snapshot.id)
         val prefs = if (options.instructions.isBlank()) library.style else
             "本书要求：${options.instructions}\n通用偏好：${library.style}"
+        val turnScope = contextScope
         val http = ModelClient(model, modelTransport, snapshot.chat.id)
         client = http
         busy = true
@@ -604,8 +604,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                     notify(summary + if (next.book.isShelfWorkspace) "可发送“恢复书架”。" else "")
                 }
             var usage = snapshot.chat.usage
-            liveUsage = usage
-            liveContextDelta = 0
+            liveContext = turnScope to usage
             var windowError = ""
             var answer = ""
             val outputs = mutableListOf<ChatFile>()
@@ -626,11 +625,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                             }
                             if (stream) update { partial = prefix }
                             val (response, elapsed) = measureTimedValue {
-                                http.request(
-                                    request,
-                                    { note -> if (stream) update { think(note) } },
-                                    { status -> progress(status) },
-                                ) { text ->
+                                http.request(request, { note -> if (stream) update { think(note) } }) { text ->
                                     if (stream) {
                                         val (visible, note) = splitReply(text)
                                         update {
@@ -640,12 +635,13 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                     }
                                 }
                             }
-                            usage = usage.record(JSONObject(response), elapsed.inWholeNanoseconds, model.model, model.contextLimit)
+                            // 批读、子任务和审稿只累计消费，不替换主对话最近输入。
+                            usage = usage.record(
+                                JSONObject(response), elapsed.inWholeNanoseconds, turnScope.id,
+                                main = stream && review == null && !snapshot.chat.isStudioChat,
+                            )
                             val snapshotUsage = usage
-                            update {
-                                liveUsage = snapshotUsage
-                                liveContextDelta = 0
-                            }
+                            update { liveContext = turnScope to snapshotUsage }
                             if (stream) {
                                 val message =
                                     JSONObject(response)
@@ -770,12 +766,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                 require(outputs.size < 4)
                                 outputs.add(file)
                             },
-                            { call ->
-                                val result = tools.invoke(call, harness::confirm)
-                                val delta = tokensOf(result)
-                                if (delta > 0) update { liveContextDelta += delta }
-                                result
-                            },
+                            { call -> tools.invoke(call, harness::confirm) },
                         ) { request ->
                             val fitted =
                                 try {
@@ -787,12 +778,6 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                                     windowError = e.message.orEmpty()
                                     throw e
                                 }
-                            val base = usage.measuredLastFor(model.model, model.contextLimit)
-                            if (base > 0) {
-                                val projected = tokensOf(fitted) + media.count * 900
-                                val delta = (projected - base).coerceAtLeast(0)
-                                update { liveContextDelta = maxOf(liveContextDelta, delta) }
-                            }
                             complete(media.attachTo(fitted), true)
                         }
                     }
@@ -858,8 +843,7 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
                 busy = false
                 endTransfer()
                 resuming = false
-                liveUsage = null
-                liveContextDelta = 0
+                liveContext = null
                 details = emptyList()
                 client = null
                 partial = ""

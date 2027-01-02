@@ -47,7 +47,6 @@ private val tools by lazy {
 internal fun stepTitle(step: String) = if (step.startsWith("MCP · ")) tools[step.drop(6)]?.first ?: step else step
 
 internal fun stepIcon(label: String): ImageVector = tools.values.firstOrNull { it.first == label }?.second ?: when {
-    "正在重试" in label -> InkIcon.RefreshCw
     label.startsWith("使用技能") -> InkIcon.Sparkles
     label.startsWith("委派") -> InkIcon.Workflow
     label.startsWith("已写入") || label.startsWith("已确认作品") || label.startsWith("修改作品") -> InkIcon.PenLine
@@ -70,7 +69,6 @@ internal fun stepIcon(label: String): ImageVector = tools.values.firstOrNull { i
 internal fun stepCategory(rawStep: String): String {
     val label = stepTitle(rawStep).trim()
     return when {
-        "正在重试" in label -> "重试"
         label.startsWith("查阅") || label.startsWith("读取 ") || label.startsWith("查看") || label.startsWith("通读") -> "查阅"
         label.startsWith("检索") || label.startsWith("联网搜索") || label.startsWith("检查用词") || label.startsWith("统计人物") -> "检索"
         label.startsWith("处理作品修改") ||
@@ -110,6 +108,11 @@ internal fun summarizeToolSteps(steps: List<String>, running: Boolean = false): 
 
 internal data class CompactStepRun(val label: String, val count: Int, val firstIndex: Int, val lastIndex: Int)
 
+internal sealed class ToolTimelineItem(val stableKey: String) {
+    data class Detail(val index: Int, val detail: AgentDetail) : ToolTimelineItem("detail-$index")
+    data class Step(val run: CompactStepRun) : ToolTimelineItem("step-${run.firstIndex}")
+}
+
 internal fun compactStepsForDisplay(
     steps: List<String>,
     detailPositions: Set<Int> = emptySet(),
@@ -126,6 +129,21 @@ internal fun compactStepsForDisplay(
         }
     }
     return result
+}
+
+internal fun buildToolTimelineItems(
+    steps: List<String>,
+    details: List<AgentDetail>,
+): List<ToolTimelineItem> {
+    val grouped = details.withIndex().groupBy { it.value.position.coerceIn(0, steps.size) }
+    val runs = compactStepsForDisplay(steps, grouped.keys)
+    return buildList {
+        for (run in runs) {
+            for ((index, detail) in grouped[run.firstIndex].orEmpty()) add(ToolTimelineItem.Detail(index, detail))
+            add(ToolTimelineItem.Step(run))
+        }
+        for ((index, detail) in grouped[steps.size].orEmpty()) add(ToolTimelineItem.Detail(index, detail))
+    }
 }
 
 @Composable
@@ -169,20 +187,13 @@ internal fun ToolRunGroup(
     details: List<AgentDetail>,
     running: Boolean,
 ) {
-    if (steps.isEmpty()) {
-        details.forEachIndexed { index, d ->
-            key(index) { AgentDisclosure(d.label, d.details, d.change) }
-        }
-        return
-    }
     var expanded by rememberSaveable(running) { mutableStateOf(running) }
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val summary = remember(steps, running) { summarizeToolSteps(steps, running) }
     val headerIcon = remember(steps, running) { if (running) stepIcon(stepTitle(steps.last())) else InkIcon.ListChecks }
     val headerTint = if (running) colors.primary else colors.onSurfaceVariant
-    val groupedDetails = remember(details) { details.withIndex().groupBy { it.value.position } }
-    val runs = remember(steps, groupedDetails) { compactStepsForDisplay(steps, groupedDetails.keys) }
+    val timeline = remember(steps, details) { buildToolTimelineItems(steps, details) }
 
     Column(
         Modifier.fillMaxWidth()
@@ -227,21 +238,16 @@ internal fun ToolRunGroup(
         if (expanded) {
             HorizontalDivider(color = colors.outline.copy(alpha = .24f))
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                val sortedPositions = groupedDetails.keys.sorted()
-                var posCursor = 0
-                fun renderDetailsUpTo(limitInclusive: Int) {
-                    while (posCursor < sortedPositions.size && sortedPositions[posCursor] <= limitInclusive) {
-                        val pos = sortedPositions[posCursor++]
-                        groupedDetails[pos]?.forEach { (index, d) ->
-                            key(index) { AgentDisclosure(d.label, d.details, d.change) }
+                for (item in timeline) {
+                    key(item.stableKey) {
+                        when (item) {
+                            is ToolTimelineItem.Detail ->
+                                AgentDisclosure(item.detail.label, item.detail.details, item.detail.change)
+                            is ToolTimelineItem.Step ->
+                                ToolStep(item.run.label, item.run.count)
                         }
                     }
                 }
-                for (run in runs) {
-                    renderDetailsUpTo(run.firstIndex)
-                    ToolStep(run.label, run.count)
-                }
-                renderDetailsUpTo(Int.MAX_VALUE)
             }
         }
     }

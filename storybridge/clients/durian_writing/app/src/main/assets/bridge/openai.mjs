@@ -1,12 +1,11 @@
 import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 
-const DEFAULT_MAX_ROUNDS = 28
-const DEFAULT_MAX_ARGUMENTS_LENGTH = 131072
+const maxRounds = 16
+const snapshotReads = new Set(['list_chapters', 'read_chapter', 'read_notes', 'search_book', 'skill'])
 
-function positiveInt(value, fallback) {
-  return Number.isSafeInteger(value) && value > 0 ? value : fallback
-}
+// 文件副本随写入变化，MCP 与插件的副作用未知，一律保留独占执行。
+export const isSnapshotRead = name => snapshotReads.has(name)
 
 function toWire(message) {
   const { role, content } = message
@@ -33,7 +32,7 @@ function nonempty(value) {
 }
 
 // 把模型的一次完整回复拆成智能体按顺序接收的消息片段
-function* completionChunks(response, maxArgumentsLength = DEFAULT_MAX_ARGUMENTS_LENGTH) {
+function* completionChunks(response) {
   if (response?.error) throw Error(response.error.message || '模型请求失败')
   const choice = response?.choices?.[0]
   const message = choice?.message
@@ -64,7 +63,7 @@ function* completionChunks(response, maxArgumentsLength = DEFAULT_MAX_ARGUMENTS_
       call.type !== 'function' ||
       !nonempty(fn?.name) ||
       typeof fn.arguments !== 'string' ||
-      fn.arguments.length > maxArgumentsLength
+      fn.arguments.length > 4096
     )
       throw Error('模型返回的工具调用无效')
     ids.add(call.id)
@@ -73,19 +72,63 @@ function* completionChunks(response, maxArgumentsLength = DEFAULT_MAX_ARGUMENTS_
   yield { type: 'finish', reason: { kind: calls.length ? 'tool-calls' : 'stop' } }
 }
 
-export function openAI(sendRequest, options = {}) {
-  const maxRounds = positiveInt(options?.maxRounds, DEFAULT_MAX_ROUNDS)
-  const maxArgumentsLength = positiveInt(options?.maxArgumentsLength, DEFAULT_MAX_ARGUMENTS_LENGTH)
+export function openAI(sendRequest) {
   let rounds = 0
+  let remaining = 32
+  let exclusive = 16
+  const reads = new Map()
+  let previousEdits = new Set()
   async function* stream(request) {
     if (!isAgentLoopRequest(request)) throw Error('拒绝非官方循环生成的请求')
-    if (++rounds > maxRounds) throw Error(`请求已达 ${maxRounds} 轮上限，请缩小问题范围后重试`)
-    const body = {
-      model: request.model,
-      messages: request.messages.map(toWire),
-      tools: request.tools.map(schema => ({ type: 'function', function: schema })),
+    let skipped = ''
+    for (;;) {
+      if (++rounds > maxRounds) throw Error('请求已达轮次上限')
+      const final = rounds === maxRounds || remaining === 0 || !!skipped
+      const messages = request.messages.map(toWire)
+      const body = { model: request.model, messages }
+      if (final) {
+        messages.unshift({ role: 'system', content: skipped +
+          '本轮工具已关闭，请根据实际结果总结交付。未执行或失败的操作必须说明，不得声称已完成。' })
+      } else {
+        const schemas = request.tools.filter(t => exclusive || isSnapshotRead(t.name))
+        body.tools = schemas.map(schema => ({ type: 'function', function: schema }))
+        if (rounds >= maxRounds - 1 || remaining <= 4 || exclusive <= 2)
+          messages.unshift({ role: 'system', content:
+            `请收尾，最多还可用工具 ${remaining} 次，其中非快照工具 ${exclusive} 次，剩余工具轮次 ${maxRounds - rounds}。请留出总结。` })
+      }
+      const response = await sendRequest(body)
+      // 先校验整批，再让 DSH 看见任何调用，避免一批写入只执行前半段。
+      const chunks = [...completionChunks(response)]
+      const calls = chunks.filter(c => c.type === 'tool-call-delta')
+      if (final && calls.length) throw Error('总结轮禁止工具调用')
+      const exclusiveCount = calls.filter(c => !isSnapshotRead(c.name)).length
+      if (calls.length > remaining || exclusiveCount > exclusive) {
+        skipped = '上一批工具超出预算，整批未执行。'
+        continue
+      }
+      // 文件追加和替换不能重放。正文、素材等由 Android 按实时书稿校验和去重。
+      const edits = calls.filter(c => c.name === 'edit_file' || c.name === 'write_file')
+        .map(c => JSON.stringify([c.name, c.argumentsDelta]))
+      if (new Set(edits).size !== edits.length || edits.some(key => previousEdits.has(key))) {
+        skipped = '检测到重复的文件修改，整批未执行，请核对之前的工具结果。'
+        continue
+      }
+      previousEdits = new Set(edits)
+      // 只中止完全相同的纯快照读取循环，不合并作者的重复提问。
+      if (calls.length && !exclusiveCount) {
+        const key = JSON.stringify(calls.map(c => [c.name, c.argumentsDelta]))
+        const seen = reads.get(key) ?? 0
+        if (seen >= 2) {
+          skipped = '同一批资料已重复查阅，本批未执行。'
+          continue
+        }
+        reads.set(key, seen + 1)
+      }
+      remaining -= calls.length
+      exclusive -= exclusiveCount
+      yield* chunks
+      return
     }
-    yield* completionChunks(await sendRequest(body), maxArgumentsLength)
   }
   return { stream }
 }

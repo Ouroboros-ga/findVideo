@@ -76,8 +76,9 @@ class ChapterContextTest {
 
     @Test
     fun clearingLaterChaptersAlsoHidesTurnsThatReliedOnThem() {
+        val question = Message(true, "分析归客线索", chapterId = "c")
         val answer = Message(false, "后文推断", chapterId = "c", contextIds = listOf("d"))
-        val withHistory = book.withChat(book.chat.copy(messages = listOf(answer)))
+        val withHistory = book.withChat(book.chat.copy(messages = listOf(question, answer)))
         assertTrue("后文推断" in withHistory.input().toString())
         assertFalse("后文推断" in withHistory.withLinkedChapters(emptyList()).input().toString())
         assertFalse("后文推断" in withHistory.removeChapter("d").input().toString())

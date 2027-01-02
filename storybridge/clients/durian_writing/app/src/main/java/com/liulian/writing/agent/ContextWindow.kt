@@ -5,6 +5,21 @@ import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class ContextScope(
+    val bookId: String,
+    val chatId: String,
+    val providerId: String,
+    val endpoint: String,
+    val model: String,
+    val limit: Int,
+) {
+    // 存档只保存匹配标记，不记录渠道地址。
+    val id: String by lazy {
+        val fields = listOf(bookId, chatId, providerId, endpoint.trim().trimEnd('/'), model, limit)
+        java.util.UUID.nameUUIDFromBytes(JSONArray(fields).toString().toByteArray()).toString()
+    }
+}
+
 /** 只统计成功且返回用量的请求而本地统计不作为计费依据 */
 data class TurnUsage(
     val input: Long = 0,
@@ -19,25 +34,21 @@ data class TurnUsage(
     val outputReports: Int = reports,
     // 最近一次成功请求的实际输出 / 请求总耗时（含首包等待，不含工具执行）。
     val tokensPerSecond: Double? = null,
-    // 记录最近一次实测用量对应的模型与窗口上限，切换模型/渠道时避免旧 last 错除新窗口。
-    val lastModel: String = "",
-    val lastLimit: Int = 0,
+    val lastScope: String = "",
 ) {
-    fun measuredLastFor(model: String, contextLimit: Int): Int {
-        if (reports <= 0 || last <= 0 || contextLimit <= 0) return 0
-        if (lastModel.isNotEmpty() && model.isNotEmpty() && lastModel != model) return 0
-        if (lastLimit > 0 && lastLimit != contextLimit) return 0
-        return last
-    }
-
     fun record(
         response: JSONObject,
         elapsedNanos: Long = 0,
-        model: String = "",
-        contextLimit: Int = 0,
+        scopeId: String = "",
+        main: Boolean = true,
     ): TurnUsage {
         val usage = response.modelUsage()?.tokenCounts()
-            ?: return copy(calls = calls + 1, last = 0, tokensPerSecond = null, lastModel = "", lastLimit = 0)
+            ?: return copy(
+                calls = calls + 1,
+                last = if (main) 0 else last,
+                lastScope = if (main) "" else lastScope,
+                tokensPerSecond = null,
+            )
         val total = input + usage.input
         val covered = cacheInput + if (usage.cached != null) usage.input else 0
         return TurnUsage(
@@ -47,12 +58,11 @@ data class TurnUsage(
             cacheKnown = covered > 0 && covered == total,
             reports = reports + 1,
             calls = calls + 1,
-            last = usage.input,
+            last = if (main) usage.input else last,
+            lastScope = if (main) scopeId else lastScope,
             cacheInput = covered,
             outputReports = outputReports + if (usage.output != null) 1 else 0,
             tokensPerSecond = usage.output?.takeIf { it > 0 && elapsedNanos > 0 }?.let { it * 1e9 / elapsedNanos },
-            lastModel = model.trim(),
-            lastLimit = contextLimit.coerceAtLeast(0),
         )
     }
 
@@ -68,10 +78,7 @@ data class TurnUsage(
             .put("cacheInput", cacheInput)
             .put("outputReports", outputReports)
             .put("tokensPerSecond", tokensPerSecond)
-            .apply {
-                if (lastModel.isNotEmpty()) put("lastModel", lastModel)
-                if (lastLimit > 0) put("lastLimit", lastLimit)
-            }
+            .apply { if (lastScope.isNotEmpty()) put("lastScope", lastScope) }
 }
 
 internal fun JSONObject?.usageStats(): TurnUsage {
@@ -89,12 +96,11 @@ internal fun JSONObject?.usageStats(): TurnUsage {
         cacheKnown = valid && covered == input,
         reports = reports,
         calls = optInt("calls").coerceAtLeast(reports),
+        lastScope = optString("lastScope"),
         last = optInt("last").coerceAtLeast(0),
         cacheInput = if (valid) covered else 0,
         outputReports = optInt("outputReports", reports).coerceIn(0, reports),
         tokensPerSecond = optDouble("tokensPerSecond").takeIf { it.isFinite() && it > 0 },
-        lastModel = optString("lastModel").trim(),
-        lastLimit = optInt("lastLimit").coerceAtLeast(0),
     )
 }
 
@@ -142,58 +148,26 @@ internal data class WindowStats(val system: Int, val messages: Int, val tools: I
         get() = system + messages + tools + images
 }
 
-/** 混合上下文读数：优先采用当前模型有效实测 usage.last 并叠加本轮新增增量，否则回退静态估算。 */
-internal data class ContextReading(
-    val tokens: Int,
-    val limit: Int,
-    val measured: Boolean,
-    val measuredBase: Int = 0,
-    val pendingDelta: Int = 0,
-) {
-    val fraction: Float
-        get() = if (limit <= 0) 0f else (tokens.toFloat() / limit).coerceAtLeast(0f)
-
-    val clampedFraction: Float
-        get() = fraction.coerceIn(0f, 1f)
-
+internal data class ContextReading(val tokens: Int, val limit: Int, val measured: Boolean) {
+    val fraction = if (limit > 0) tokens.toFloat() / limit else 0f
+    val clampedFraction = fraction.coerceIn(0f, 1f)
     val percentText: String
-        get() =
-            when {
-                tokens <= 0 || limit <= 0 -> "…"
-                fraction < .01f -> "<1%"
-                else -> "${(clampedFraction * 100).toInt()}%"
-            }
+        get() = when {
+            tokens <= 0 || limit <= 0 -> "…"
+            fraction < .001f -> "<0.1%"
+            else -> String.format(java.util.Locale.ROOT, "%.1f", fraction * 100).removeSuffix(".0") + "%"
+        }
 }
 
-internal fun resolveContextReading(
-    usage: TurnUsage,
-    estimated: WindowStats,
-    model: String,
-    contextLimit: Int,
-    inTurnDeltaTokens: Int = 0,
-): ContextReading {
-    val base = usage.measuredLastFor(model, contextLimit)
-    if (base > 0) {
-        val delta = inTurnDeltaTokens.coerceAtLeast(0)
-        val combined = (base.toLong() + delta).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        return ContextReading(
-            tokens = combined,
-            limit = contextLimit,
-            measured = true,
-            measuredBase = base,
-            pendingDelta = delta,
-        )
-    }
-    return ContextReading(
-        tokens = estimated.total.coerceAtLeast(0),
-        limit = contextLimit,
-        measured = false,
-    )
+internal fun TurnUsage.contextReading(scope: ContextScope, estimate: WindowStats): ContextReading {
+    // 旧存档没有来源信息，仍保留累计用量，但不能断定 last 对应当前主对话和模型。
+    val measured = reports > 0 && last > 0 && lastScope == scope.id
+    return ContextReading(if (measured) last else estimate.total, scope.limit, measured)
 }
 
 internal fun inputBudget(limit: Int) = limit - (limit / 5).coerceIn(1800, 8192)
 
-internal fun Book.windowEstimate(style: String, prompt: String, schemaCost: Int = 2350): WindowStats {
+internal fun Book.windowEstimate(style: String, prompt: String, schemaCost: Int = 2350, limit: Int = 65536): WindowStats {
     val system = contextHeader(style, prompt)
     val images =
         chat.files
@@ -201,10 +175,12 @@ internal fun Book.windowEstimate(style: String, prompt: String, schemaCost: Int 
             .sumOf { if (it.kind == "image") 1L else 4L }
             .coerceAtMost(8)
             .toInt()
-    val history = eligibleHistory(prompt).sumOf { 10 + tokensOf(it.second) }
+    val current = tokensOf(prompt) + 16 + chat.files.sumOf { tokensOf(it.summary + it.name) }
+    val left = inputBudget(limit) - tokensOf(system) - 120 - current - schemaCost - images * 900
+    val history = eligibleHistory(prompt, left).sumOf { 10 + tokensOf(it.second) }
     return WindowStats(
         tokensOf(system) + 120,
-        history + tokensOf(prompt) + 16 + chat.files.sumOf { tokensOf(it.summary + it.name) },
+        history + current,
         schemaCost,
         images * 900,
     )
@@ -221,19 +197,22 @@ internal fun fitWindow(raw: String, limit: Int, frames: Int, archive: String = "
     // 超窗才拆开算。只扣掉变动的 JSON 和分隔逗号，整包最后再取整，避免每删一对都重扫全文。
     val list = MutableList(rows.length()) { rows.getJSONObject(it) }
     val lastUser = list.indexOfLast { it.optString("role") == "user" }
-    fun size() = roundedTokens(units) + list.size * 6
-    fun removeRow(i: Int) {
-        units -= tokenUnits(list.removeAt(i).toString()) + tokenUnits(",")
+    val first = list.indexOfFirst { it.optString("role") != "system" }
+    var end = first
+    fun size() = roundedTokens(units) + (list.size - (end - first)) * 6
+    // 只移除当前问题之前的完整问答。保留工具请求、工具结果及本轮用户指令。
+    while (size() > budget && end >= 0 && end + 1 < lastUser) {
+        val q = list[end]
+        val r = list[end + 1]
+        if (q.optString("role") != "user" || r.optString("role") != "assistant" || r.has("tool_calls")) break
+        units -= tokenUnits(q.toString()) + tokenUnits(r.toString()) + 2 * tokenUnits(",")
+        end += 2
     }
-    // 本轮之前只有普通对话所以先保留最近的问答
-    while (size() > budget && list.count { it.optString("role") == "user" } > 1) {
-        val i = list.indexOfFirst { it.optString("role") != "system" }
-        if (i < 0 || i >= lastUser) break
-        removeRow(i)
-        if (list.getOrNull(i)?.optString("role") == "assistant" && list[i].optJSONArray("tool_calls") == null)
-            removeRow(i)
+    if (end > first) {
+        list.subList(first, end).clear()
+        req.put("messages", JSONArray(list))
+        end = first
     }
-    if (list.size != rows.length()) req.put("messages", JSONArray(list))
     if (size() <= budget) return req.toString()
     // 只裁剪正文而不改动工具参数和调用编号或服务要求保留的推理内容
     val resizable = list.filter { it.optString("role") in setOf("tool", "system") && it.opt("content") is String }

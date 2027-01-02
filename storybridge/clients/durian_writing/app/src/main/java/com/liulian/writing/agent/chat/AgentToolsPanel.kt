@@ -133,28 +133,14 @@ private fun RowScope.ToolLink(icon: ImageVector, label: String, open: () -> Unit
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ContextSummary(vm: Notebook, open: () -> Unit) {
-    // 累计输入跨越多次调用，不代表一次占用。优先采用当前模型实测输入（运行中叠加新增增量），无实测时回退下轮估算。
-    val usage = vm.displayUsage
     val limit = vm.route.contextLimit
-    val reading =
-        resolveContextReading(
-            usage = usage,
-            estimated = estimatedContext(vm),
-            model = vm.route.model,
-            contextLimit = limit,
-            inTurnDeltaTokens = if (vm.busy) vm.liveContextDelta else 0,
-        )
+    val reading = vm.contextReading(estimatedContext(vm))
     val count = reading.tokens
     val fraction = reading.clampedFraction
     val c = MaterialTheme.colorScheme
     val ink = if (fraction > .8f) c.error else c.primary
     val percent = reading.percentText
-    val caption =
-        when {
-            reading.measured && reading.pendingDelta > 0 -> "实测上下文 / 窗口上限"
-            reading.measured -> "上次输入 / 当前窗口"
-            else -> "下次输入估算"
-        }
+    val caption = if (reading.measured) "上次输入 / 当前窗口" else "下次输入估算"
     Column(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -173,7 +159,7 @@ private fun ContextSummary(vm: Notebook, open: () -> Unit) {
                 color = c.onSurfaceVariant,
             )
             Text(
-                if (count == 0) "估算中…" else "${count.shortTokens()} / ${limit.shortTokens()} tokens",
+                if (count == 0) "估算中…" else "$count / $limit tokens",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.onSurfaceVariant,
             )

@@ -98,9 +98,9 @@ class ContextWindowTest {
     @Test
     fun manualCompactionDoesNotChangeHistory() {
         val msg = Message(true, "云".repeat(3000))
-        val book = Book(chats = listOf(Chat(messages = listOf(msg), compact = true)))
-        assertTrue(book.eligibleHistory("继续").single().second.length <= 1000)
-        assertEquals(3000, book.chat.messages.single().text.length)
+        val book = Book(chats = listOf(Chat(messages = listOf(msg, Message(false, "答")), compact = true)))
+        assertTrue(book.eligibleHistory("继续").first().second.length <= 1000)
+        assertEquals(3000, book.chat.messages.first().text.length)
     }
 
     @Test

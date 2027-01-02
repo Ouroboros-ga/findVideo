@@ -25,10 +25,13 @@ class AgentToolsPanelTest {
         val vm = home()
         val chat = runOnIdle {
             val limit = vm.route.contextLimit
+            val id = uid()
+            val scope = ContextScope(vm.book.id, id, vm.models.selected, vm.route.endpoint, vm.route.model, limit)
             Chat(
+                id = id,
                 messages = listOf(Message(true, "核对江岸方位。"), Message(false, "渡口在北岸，山寺在东边。")),
                 draft = "继续核对第二章",
-                usage = TurnUsage(input = limit * 3L, reports = 4, calls = 4, last = limit / 4),
+                usage = TurnUsage(input = limit * 3L, reports = 4, calls = 4, last = limit / 4, lastScope = scope.id),
             ).also { vm.edit(vm.book.withChat(it)) }
         }
         onNodeWithText("智能体").performClick()

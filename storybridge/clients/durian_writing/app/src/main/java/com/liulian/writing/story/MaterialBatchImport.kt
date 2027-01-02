@@ -506,7 +506,7 @@ internal fun BatchImportDialog(
     val c = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var selected by remember(scan) { mutableStateOf(scan.files.mapTo(linkedSetOf()) { it.uri.toString() }) }
+    var selected by remember(scan) { mutableStateOf<Set<String>>(scan.files.mapTo(linkedSetOf()) { it.uri.toString() }) }
     var rangeMode by remember { mutableStateOf(false) }
     var rangeAnchor by remember { mutableStateOf<String?>(null) }
     var mode by remember { mutableStateOf(initialMode) }

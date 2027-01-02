@@ -62,9 +62,9 @@ class ShelfToolsTest {
                 .getString("result")
         assertTrue(old.title in bin)
         val owner =
-            first.withChat(Chat(messages = listOf(Message(false, bin, localOnly = true), Message(true, "普通消息"))))
+            first.withChat(Chat(messages = listOf(Message(false, bin, localOnly = true), Message(true, "普通消息"), Message(false, "回答"))))
         val loaded = decodeLibrary(library.select(owner).encode()).book
-        assertEquals(listOf("user" to "普通消息"), loaded.eligibleHistory("写作"))
+        assertEquals(listOf("user" to "普通消息", "assistant" to "回答"), loaded.eligibleHistory("写作"))
     }
 
     @Test

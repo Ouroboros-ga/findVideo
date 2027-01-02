@@ -103,5 +103,5 @@ internal fun splitReply(raw: String): Pair<String, String> {
     if ('<' !in raw) return raw to ""
     val notes = mutableListOf<String>()
     val visible = thoughtTag.replace(raw) { notes.add(it.groupValues[2].trim()); "" }
-    return visible.trimStart('\n') to notes.joinToString("\n\n").extractEnds(REASONING_PREVIEW_LIMIT)
+    return visible.trimStart('\n') to notes.joinToString("\n\n").extractEnds(16000)
 }

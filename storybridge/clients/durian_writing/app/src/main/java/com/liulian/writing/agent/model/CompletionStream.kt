@@ -1,12 +1,8 @@
 package com.liulian.writing
 
+import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
-
-internal const val REASONING_PREVIEW_LIMIT = 64_000
-internal const val REASONING_OVERFLOW_SUFFIX = "\n……（思考内容较长，仍在继续生成）"
-
-internal class StreamBlockedException(message: String) : IllegalStateException(message)
 
 /** 工具调用按编号合并。模型公开返回的思考单独刷新，不混入正文。 */
 internal class CompletionStream(private val nanoTime: () -> Long = System::nanoTime) {
@@ -19,11 +15,7 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
     private var lastUpdate = 0L
     var onReasoning: (String) -> Unit = {}
     private var shownReasoning = 0
-    private var shownReasoningOverflow = false
     private var lastReasoning = 0L
-
-    val hasSubstantiveOutput: Boolean
-        get() = text.isNotEmpty() || calls.isNotEmpty()
 
     // 写文件时参数可能是一整章。先把各片接起来，最后一次性转成字符串。
     private class ToolCall {
@@ -50,7 +42,7 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
             val previous = usage
             if (previous == null) usage = update else previous.mergeUsage(update)
         }
-        if (packet.has("error")) throw StreamBlockedException("模型返回错误")
+        if (packet.has("error")) throw IOException("模型返回错误")
         val choice = packet.optJSONArray("choices")?.optJSONObject(0) ?: return
         if (!choice.isNull("finish_reason")) finish = choice.getString("finish_reason")
         val delta = choice.optJSONObject("delta")
@@ -81,13 +73,10 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
     }
 
     private fun flushReasoning() {
-        val overflow = reasoning.length > REASONING_PREVIEW_LIMIT
-        val rawEnd = minOf(REASONING_PREVIEW_LIMIT, reasoning.length)
-        val end = if (rawEnd in 1 until reasoning.length && reasoning[rawEnd].isLowSurrogate()) rawEnd - 1 else rawEnd
-        if (shownReasoning == end && shownReasoningOverflow == overflow) return
+        val end = minOf(16000, reasoning.length)
+        if (shownReasoning == end) return
         shownReasoning = end
-        shownReasoningOverflow = overflow
-        onReasoning(reasoning.substring(0, end) + if (overflow) REASONING_OVERFLOW_SUFFIX else "")
+        onReasoning(reasoning.substring(0, end) + if (end == 16000) "…" else "")
     }
 
     fun flush(progress: (String) -> Unit) {
@@ -99,7 +88,7 @@ internal class CompletionStream(private val nanoTime: () -> Long = System::nanoT
 
     fun result(done: Boolean): String {
         check(done || finish.isNotEmpty()) { "连接中断" }
-        if (finish == "length" || finish == "content_filter") throw StreamBlockedException("回复未完成")
+        check(finish != "length" && finish != "content_filter") { "回复未完成" }
         val content = if (shown.length == text.length) shown else text.toString()
         val m = JSONObject().put("role", "assistant").put("content", content)
         if (reasoning.isNotEmpty()) m.put("reasoning_content", reasoning.toString())
