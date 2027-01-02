@@ -63,17 +63,69 @@ class StoryBridgeAuthResult {
   });
 }
 
+class StoryBridgeModelSpec {
+  static const int defaultContextWindow = 262144;
+  static const int defaultMaxTokens = 32768;
+
+  final String id;
+  final int contextWindow;
+  final int maxTokens;
+  final double? temperature;
+  final double? topP;
+  final double? presencePenalty;
+  final double? frequencyPenalty;
+
+  const StoryBridgeModelSpec({
+    required this.id,
+    this.contextWindow = defaultContextWindow,
+    this.maxTokens = defaultMaxTokens,
+    this.temperature,
+    this.topP,
+    this.presencePenalty,
+    this.frequencyPenalty,
+  });
+
+  static int? _asInt(dynamic v) => (v is num) ? v.toInt() : int.tryParse(v?.toString() ?? '');
+  static double? _asDouble(dynamic v) => (v is num) ? v.toDouble() : double.tryParse(v?.toString() ?? '');
+
+  factory StoryBridgeModelSpec.fromJson(Map<String, dynamic> json) {
+    final cw = _asInt(json['context_window']);
+    final mt = _asInt(json['max_tokens']);
+    return StoryBridgeModelSpec(
+      id: (json['id'] ?? '').toString().trim(),
+      contextWindow: (cw != null && cw > 0) ? cw : defaultContextWindow,
+      maxTokens: (mt != null && mt >= 0) ? mt : defaultMaxTokens,
+      temperature: _asDouble(json['temperature']),
+      topP: _asDouble(json['top_p']),
+      presencePenalty: _asDouble(json['presence_penalty']),
+      frequencyPenalty: _asDouble(json['frequency_penalty']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'context_window': contextWindow,
+        'max_tokens': maxTokens,
+        if (temperature != null) 'temperature': temperature,
+        if (topP != null) 'top_p': topP,
+        if (presencePenalty != null) 'presence_penalty': presencePenalty,
+        if (frequencyPenalty != null) 'frequency_penalty': frequencyPenalty,
+      };
+}
+
 class StoryBridgeGatewayInfo {
   final String openaiBaseUrl;
   final String apiKey;
   final List<String> models;
   final String preferredRoleplayModel;
+  final Map<String, StoryBridgeModelSpec> modelSpecs;
 
   const StoryBridgeGatewayInfo({
     required this.openaiBaseUrl,
     required this.apiKey,
     required this.models,
     required this.preferredRoleplayModel,
+    this.modelSpecs = const {},
   });
 }
 
@@ -111,6 +163,7 @@ class StoryBridgeService {
   static const String _kAccountJson = 'storybridge_account_json';
   static const String _kGatewayUrl = 'storybridge_gateway_url';
   static const String _kModelsJson = 'storybridge_models_json';
+  static const String _kModelSpecsJson = 'storybridge_model_specs_json';
   static const String _kLastSyncAt = 'storybridge_last_sync_at';
   static const String _kCharIdMap = 'storybridge_char_id_map';
   static const String _kWbIdMap = 'storybridge_wb_id_map';
@@ -177,6 +230,24 @@ class StoryBridgeService {
       return (jsonDecode(raw) as List<dynamic>).map((e) => e.toString()).toList();
     } catch (_) {
       return const [];
+    }
+  }
+
+  Map<String, StoryBridgeModelSpec> get savedModelSpecs {
+    final raw = _prefs.getString(_kModelSpecsJson);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      final map = <String, StoryBridgeModelSpec>{};
+      for (final item in list) {
+        if (item is Map<String, dynamic>) {
+          final spec = StoryBridgeModelSpec.fromJson(item);
+          if (spec.id.isNotEmpty) map[spec.id] = spec;
+        }
+      }
+      return map;
+    } catch (_) {
+      return const {};
     }
   }
 
@@ -271,6 +342,7 @@ class StoryBridgeService {
     await _prefs.remove(_kAccountJson);
     await _prefs.remove(_kGatewayUrl);
     await _prefs.remove(_kModelsJson);
+    await _prefs.remove(_kModelSpecsJson);
   }
 
   Future<bool> _refreshAccessToken() {
@@ -424,6 +496,7 @@ class StoryBridgeService {
     await _prefs.setString(_kGatewayUrl, gatewayUrl);
 
     final models = <String>[];
+    final modelSpecs = <String, StoryBridgeModelSpec>{};
     try {
       final modelsResp = await _dio.get<Map<String, dynamic>>(
         '$gatewayUrl/models',
@@ -431,9 +504,12 @@ class StoryBridgeService {
       );
       final rawList = modelsResp.data?['data'] as List<dynamic>? ?? const [];
       for (final item in rawList) {
-        if (item is Map && item['id'] != null) {
-          final id = item['id'].toString().trim();
-          if (id.isNotEmpty) models.add(id);
+        if (item is Map) {
+          final spec = StoryBridgeModelSpec.fromJson(Map<String, dynamic>.from(item));
+          if (spec.id.isNotEmpty && !modelSpecs.containsKey(spec.id)) {
+            models.add(spec.id);
+            modelSpecs[spec.id] = spec;
+          }
         }
       }
     } catch (_) {
@@ -442,9 +518,12 @@ class StoryBridgeService {
         final altResp = await _authedRequest<Map<String, dynamic>>('GET', '/api/models');
         final rawList = altResp.data?['models'] as List<dynamic>? ?? const [];
         for (final item in rawList) {
-          if (item is Map && item['id'] != null) {
-            final id = item['id'].toString().trim();
-            if (id.isNotEmpty) models.add(id);
+          if (item is Map) {
+            final spec = StoryBridgeModelSpec.fromJson(Map<String, dynamic>.from(item));
+            if (spec.id.isNotEmpty && !modelSpecs.containsKey(spec.id)) {
+              models.add(spec.id);
+              modelSpecs[spec.id] = spec;
+            }
           }
         }
       } catch (_) {}
@@ -467,11 +546,16 @@ class StoryBridgeService {
     }
 
     await _prefs.setString(_kModelsJson, jsonEncode(models));
+    await _prefs.setString(
+      _kModelSpecsJson,
+      jsonEncode(modelSpecs.values.map((s) => s.toJson()).toList()),
+    );
     return StoryBridgeGatewayInfo(
       openaiBaseUrl: gatewayUrl,
       apiKey: gatewayKey,
       models: models,
       preferredRoleplayModel: preferredModel,
+      modelSpecs: modelSpecs,
     );
   }
 

@@ -52,9 +52,9 @@ async def test_provider_crud_encryption_isolation_and_model_aggregation(
     assert "99887766" not in prov["api_key_masked"]
     assert prov["api_key_masked"].endswith("7766")
     assert prov["has_api_key"] is True
-    # Anti-truncation long-text defaults
-    assert prov["params"]["context_window"] == 128000
-    assert prov["params"]["max_tokens"] == 8192
+    # Anti-truncation long-text defaults (Scheme B: 256K / 32K)
+    assert prov["params"]["context_window"] == 262144
+    assert prov["params"]["max_tokens"] == 32768
     assert prov["params"]["temperature"] == pytest.approx(0.8)
     assert prov["params"]["top_p"] == pytest.approx(0.95)
     assert prov["params"]["timeout_seconds"] == 180
@@ -66,8 +66,24 @@ async def test_provider_crud_encryption_isolation_and_model_aggregation(
     ids = [m["id"] for m in models]
     assert ids == ["deepseek-chat", "deepseek-reasoner"]
     assert models[0]["owned_by"] == "DeepSeek 官方"
-    assert models[0]["context_window"] == 128000
-    assert models[0]["max_tokens"] == 8192
+    assert models[0]["context_window"] == 262144
+    assert models[0]["max_tokens"] == 32768
+    assert models[0]["temperature"] == pytest.approx(0.8)
+    assert models[0]["top_p"] == pytest.approx(0.95)
+    assert models[0]["presence_penalty"] == pytest.approx(0.0)
+    assert models[0]["frequency_penalty"] == pytest.approx(0.0)
+
+    # /v1/models exposes the exact same full parameter metadata for native mobile clients
+    v1_models_resp = await api_client.get("/v1/models", headers=alice_h)
+    assert v1_models_resp.status_code == 200
+    v1_models = v1_models_resp.json()["data"]
+    assert v1_models[0]["id"] == "deepseek-chat"
+    assert v1_models[0]["context_window"] == 262144
+    assert v1_models[0]["max_tokens"] == 32768
+    assert v1_models[0]["temperature"] == pytest.approx(0.8)
+    assert v1_models[0]["top_p"] == pytest.approx(0.95)
+    assert v1_models[0]["presence_penalty"] == pytest.approx(0.0)
+    assert v1_models[0]["frequency_penalty"] == pytest.approx(0.0)
 
     # Update params while leaving api_key empty preserves the encrypted secret
     upd_resp = await api_client.put(

@@ -49,8 +49,8 @@ class SsoTicketResponse(BaseModel):
 # --- Models, Providers & Generation Defaults ---
 
 class GenerationParams(BaseModel):
-    context_window: int = Field(default=128000, ge=1024, le=4000000)
-    max_tokens: int = Field(default=8192, ge=0, le=200000)
+    context_window: int = Field(default=262144, ge=1024, le=4000000)
+    max_tokens: int = Field(default=32768, ge=0, le=200000)
     temperature: float = Field(default=0.8, ge=0.0, le=2.0)
     top_p: float = Field(default=0.95, ge=0.0, le=1.0)
     presence_penalty: float = Field(default=0.0, ge=-2.0, le=2.0)
@@ -135,9 +135,12 @@ class ModelItem(BaseModel):
     id: str
     owned_by: str = ""
     provider_id: str = ""
-    context_window: int = 128000
-    max_tokens: int = 8192
+    context_window: int = 262144
+    max_tokens: int = 32768
     temperature: float = 0.8
+    top_p: float = 0.95
+    presence_penalty: float = 0.0
+    frequency_penalty: float = 0.0
 
 
 class ModelListResponse(BaseModel):

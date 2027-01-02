@@ -158,6 +158,9 @@ def collect_account_models(db: Database, account_id: str) -> list[ModelItem]:
                     context_window=int(row["default_context_window"]),
                     max_tokens=int(row["default_max_tokens"]),
                     temperature=float(row["default_temperature"]),
+                    top_p=float(row["default_top_p"]),
+                    presence_penalty=float(row["default_presence_penalty"]),
+                    frequency_penalty=float(row["default_frequency_penalty"]),
                 )
             )
     return items

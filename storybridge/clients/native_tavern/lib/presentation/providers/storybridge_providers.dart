@@ -13,6 +13,7 @@ class StoryBridgeState {
   final StoryBridgeAccount? account;
   final String gatewayBaseUrl;
   final List<String> availableModels;
+  final Map<String, StoryBridgeModelSpec> modelSpecs;
   final String selectedModel;
   final String? lastSyncAt;
   final bool isLoading;
@@ -25,6 +26,7 @@ class StoryBridgeState {
     this.account,
     this.gatewayBaseUrl = '',
     this.availableModels = const [],
+    this.modelSpecs = const {},
     this.selectedModel = '',
     this.lastSyncAt,
     this.isLoading = false,
@@ -41,6 +43,7 @@ class StoryBridgeState {
     bool clearAccount = false,
     String? gatewayBaseUrl,
     List<String>? availableModels,
+    Map<String, StoryBridgeModelSpec>? modelSpecs,
     String? selectedModel,
     String? lastSyncAt,
     bool? isLoading,
@@ -55,6 +58,7 @@ class StoryBridgeState {
       account: clearAccount ? null : (account ?? this.account),
       gatewayBaseUrl: gatewayBaseUrl ?? this.gatewayBaseUrl,
       availableModels: availableModels ?? this.availableModels,
+      modelSpecs: modelSpecs ?? this.modelSpecs,
       selectedModel: selectedModel ?? this.selectedModel,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       isLoading: isLoading ?? this.isLoading,
@@ -81,10 +85,37 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
             account: _service.savedAccount,
             gatewayBaseUrl: _service.savedGatewayUrl ?? '',
             availableModels: _service.savedModels,
+            modelSpecs: _service.savedModelSpecs,
             selectedModel: _ref.read(llmConfigProvider).model,
             lastSyncAt: _service.lastSyncAt,
           ),
         );
+
+  void _applyModelSpecToLlmConfig(
+    LLMConfigNotifier notifier,
+    StoryBridgeModelSpec? spec,
+  ) {
+    final contextWindow =
+        (spec?.contextWindow ?? StoryBridgeModelSpec.defaultContextWindow)
+            .clamp(4096, 2000000);
+    final maxTokens = (spec != null && spec.maxTokens > 0)
+        ? spec.maxTokens
+        : StoryBridgeModelSpec.defaultMaxTokens;
+    notifier.updateContextLength(contextWindow);
+    notifier.updateMaxTokens(maxTokens);
+    if (spec?.temperature != null) {
+      notifier.updateTemperature(spec!.temperature!);
+    }
+    if (spec?.topP != null) {
+      notifier.updateTopP(spec!.topP!);
+    }
+    if (spec?.presencePenalty != null) {
+      notifier.updatePresencePenalty(spec!.presencePenalty!);
+    }
+    if (spec?.frequencyPenalty != null) {
+      notifier.updateFrequencyPenalty(spec!.frequencyPenalty!);
+    }
+  }
 
   Future<void> _applyGatewayToLlmConfig(StoryBridgeGatewayInfo gateway) async {
     final notifier = _ref.read(llmConfigProvider.notifier);
@@ -94,6 +125,10 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
     if (gateway.preferredRoleplayModel.isNotEmpty) {
       notifier.updateModel(gateway.preferredRoleplayModel);
     }
+    _applyModelSpecToLlmConfig(
+      notifier,
+      gateway.modelSpecs[gateway.preferredRoleplayModel],
+    );
     await notifier.flushPersistence();
   }
 
@@ -122,6 +157,7 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
           isLoading: false,
           gatewayBaseUrl: gateway.openaiBaseUrl,
           availableModels: gateway.models,
+          modelSpecs: gateway.modelSpecs,
           selectedModel: gateway.preferredRoleplayModel,
           statusMessage: '已登录并自动接入 /v1 网关（${gateway.models.length} 个模型），正在同步云端资产...',
         );
@@ -150,6 +186,7 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
         isLoading: false,
         gatewayBaseUrl: gateway.openaiBaseUrl,
         availableModels: gateway.models,
+        modelSpecs: gateway.modelSpecs,
         selectedModel: gateway.preferredRoleplayModel,
         statusMessage: '已刷新网关地址、密钥与模型列表（共 ${gateway.models.length} 个模型）',
       );
@@ -165,6 +202,7 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
     final notifier = _ref.read(llmConfigProvider.notifier);
     await notifier.updateProvider(LLMProvider.openAICompatible);
     notifier.updateModel(modelId);
+    _applyModelSpecToLlmConfig(notifier, state.modelSpecs[modelId]);
     await notifier.flushPersistence();
     state = state.copyWith(
       selectedModel: modelId,

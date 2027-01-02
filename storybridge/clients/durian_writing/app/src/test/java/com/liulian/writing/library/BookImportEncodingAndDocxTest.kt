@@ -155,6 +155,35 @@ class BookImportEncodingAndDocxTest {
         assertTrue(book.chapters[1].body.contains("窗外的雪已经停了"))
     }
 
+    @Test
+    fun parsesStoryBridgeModelSpecsWithSchemeBDefaultsAndCloudOverrides() {
+        val arr =
+            org.json.JSONArray()
+                .put(org.json.JSONObject().put("id", "default-model"))
+                .put(
+                    org.json.JSONObject()
+                        .put("id", "long-model")
+                        .put("context_window", 1_000_000)
+                        .put("max_tokens", 0)
+                        .put("temperature", 0.9)
+                        .put("top_p", 0.92)
+                )
+        val specs = parseStoryBridgeModelSpecs(arr)
+        assertEquals(2, specs.size)
+        assertEquals(262_144, specs[0].contextWindow)
+        assertEquals(32_768, specs[0].maxTokens)
+        assertEquals(1_000_000, specs[1].contextWindow)
+        assertEquals(0, specs[1].maxTokens)
+        assertEquals(0.9, specs[1].temperature!!, 0.001)
+        assertEquals(0.92, specs[1].topP!!, 0.001)
+
+        val options = buildStoryBridgeModelOptions(specs)
+        assertEquals(262_144, options[0].contextLimit)
+        assertEquals(32_768, options[0].maxOutput)
+        assertEquals(1_000_000, options[1].contextLimit)
+        assertEquals(0, options[1].maxOutput)
+    }
+
     private fun createDocxBytes(documentXml: String): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

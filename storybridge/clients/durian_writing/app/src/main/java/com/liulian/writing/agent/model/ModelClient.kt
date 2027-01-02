@@ -53,6 +53,32 @@ data class Route(
     }
 }
 
+internal object StoryBridgeAuthRecovery {
+    @Volatile
+    var refreshGatewayKey: (suspend (endpoint: String, failedKey: String) -> String?)? = null
+}
+
+private class StoryBridgeKeyExpired : IOException("StoryBridge gateway key expired")
+
+private fun extractErrorDetail(response: Response): String =
+    runCatching {
+        val raw = response.peekBody(2048).string().trim()
+        if (raw.isEmpty() || raw.startsWith("<")) return@runCatching ""
+        val parsed =
+            runCatching {
+                val obj = JSONObject(raw)
+                obj.optString("detail").ifBlank {
+                    obj.optJSONObject("error")?.optString("message").orEmpty()
+                }.ifBlank {
+                    obj.optString("message")
+                }
+            }.getOrDefault("")
+        (if (parsed.isNotBlank()) parsed else raw)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(160)
+    }.getOrDefault("")
+
 // 下一轮可以沿用已有连接，不必每次都重新握手。密钥和自定义请求头仍按本轮渠道填写。
 internal val modelTransport by lazy {
     OkHttpClient.Builder()
@@ -109,17 +135,31 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
         val options = request.optJSONObject("stream_options") ?: JSONObject()
         val askUsage = messages == null && !usageRejected && !options.has("include_usage")
         if (askUsage) request.put("stream_options", options.put("include_usage", true))
-        suspend fun send(canFallback: Boolean): String? {
+        suspend fun send(activeHeaders: Headers, canFallback: Boolean, canRetryAuth: Boolean): String? {
             val body = request.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val call = http.newCall(Request.Builder().url(url).headers(headers).post(body).build())
-            return awaitReply(call, json, progress, reasoning, canFallback)
+            val call = http.newCall(Request.Builder().url(url).headers(activeHeaders).post(body).build())
+            return awaitReply(call, json, progress, reasoning, canFallback, canRetryAuth)
         }
-        return send(askUsage) ?: run {
+        suspend fun sendWithAuthRetry(activeHeaders: Headers, canFallback: Boolean): String? =
+            try {
+                send(activeHeaders, canFallback, canRetryAuth = route.account == null && StoryBridgeAuthRecovery.refreshGatewayKey != null)
+            } catch (_: StoryBridgeKeyExpired) {
+                val freshKey =
+                    runCatching { StoryBridgeAuthRecovery.refreshGatewayKey?.invoke(route.endpoint, route.key) }
+                        .getOrNull()
+                if (!freshKey.isNullOrBlank() && freshKey != route.key) {
+                    val refreshedHeaders = activeHeaders.newBuilder().set("Authorization", "Bearer $freshKey").build()
+                    send(refreshedHeaders, canFallback, canRetryAuth = false)
+                } else {
+                    send(activeHeaders, canFallback, canRetryAuth = false)
+                }
+            }
+        return sendWithAuthRetry(headers, askUsage) ?: run {
             // 只撤回本次自动添加的参数。成功但无用量、网络失败或中途断流都不重发。
             usageRejected = true
             options.remove("include_usage")
             if (options.length() == 0) request.remove("stream_options")
-            checkNotNull(send(false))
+            checkNotNull(sendWithAuthRetry(headers, false))
         }
     }
 
@@ -129,6 +169,7 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
         progress: (String) -> Unit,
         reasoning: (String) -> Unit,
         canFallback: Boolean,
+        canRetryAuth: Boolean,
     ): String? = suspendCancellableCoroutine { future ->
         future.invokeOnCancellation { call.cancel() }
         if (!future.isActive) return@suspendCancellableCoroutine
@@ -147,11 +188,21 @@ class ModelClient internal constructor(private val route: Route, transport: OkHt
                             if ("stream_options" in reason || "include_usage" in reason) return future.resume(null)
                         }
                         if (route.account != null && it.code == 401) return future.resumeWithException(AccountRejected())
+                        if (route.account == null && canRetryAuth && it.code == 401 && StoryBridgeAuthRecovery.refreshGatewayKey != null) {
+                            return future.resumeWithException(StoryBridgeKeyExpired())
+                        }
                         if (!it.isSuccessful)
                             return fail(
                                 when (it.code) {
                                     401,
-                                    403 -> if (route.account == null) "授权失败，请检查 API Key 和模型权限" else "请检查账号套餐和模型权限"
+                                    403 ->
+                                        if (route.account == null) {
+                                            val detail = extractErrorDetail(it)
+                                            if (detail.isNotBlank()) "授权失败（HTTP ${it.code}）：$detail"
+                                            else "授权失败，请检查 API Key 和模型权限"
+                                        } else {
+                                            "请检查账号套餐和模型权限"
+                                        }
                                     402 -> "模型账户余额不足"
                                     429 -> "请求过于频繁，请稍后再试"
                                     413 -> "模型请求过大，请减少附件或参考内容"

@@ -116,6 +116,20 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
     private var client: ModelClient? = null
 
     init {
+        StoryBridgeAuthRecovery.refreshGatewayKey = { endpoint, _ ->
+            val sync = StoryBridgeSyncClient(app)
+            val sess = sync.loadSession()
+            val expected = sess.gatewayUrl.ifBlank { "${sess.baseUrl.trimEnd('/')}/v1" }.trimEnd('/')
+            if (sess.isLoggedIn && endpoint.trimEnd('/').equals(expected, ignoreCase = true)) {
+                runCatching {
+                    val gw = sync.fetchGateway()
+                    withContext(Dispatchers.Main) {
+                        sync.applyGatewayToNotebook(this@Notebook, gw, overrideModel = models.model)
+                    }
+                    gw.apiKey
+                }.getOrNull()
+            } else null
+        }
         reload()
         // 即使页面已经关闭也要把排队的内容保存完
         writer.launch {
@@ -284,11 +298,12 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
         if (!busy && book.chat.canStartNew) edit(book.withChat(Chat()))
     }
 
+    private var activeSaves by mutableIntStateOf(0)
     var savingSettings by mutableStateOf(false)
         private set
 
     internal fun configure(r: ModelBook, done: () -> Unit) {
-        if (savingSettings) return
+        activeSaves++
         savingSettings = true
         viewModelScope.launch {
             try {
@@ -298,7 +313,8 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
                 notify("安全存储失败，设置未更改")
             } finally {
-                savingSettings = false
+                activeSaves = (activeSaves - 1).coerceAtLeast(0)
+                savingSettings = activeSaves > 0
             }
         }
     }

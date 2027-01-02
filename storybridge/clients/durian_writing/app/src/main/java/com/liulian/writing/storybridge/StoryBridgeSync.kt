@@ -29,6 +29,93 @@ internal class StoryBridgeHttpException(
 
 internal const val STORYBRIDGE_DEFAULT_BASE_URL = "https://"
 internal const val STORYBRIDGE_PROVIDER_ID = "storybridge"
+internal const val STORYBRIDGE_DEFAULT_CONTEXT = 262_144
+internal const val STORYBRIDGE_DEFAULT_MAX_OUTPUT = 32_768
+
+internal data class StoryBridgeModelSpec(
+    val id: String,
+    val contextWindow: Int = STORYBRIDGE_DEFAULT_CONTEXT,
+    val maxTokens: Int = STORYBRIDGE_DEFAULT_MAX_OUTPUT,
+    val temperature: Double? = null,
+    val topP: Double? = null,
+    val presencePenalty: Double? = null,
+    val frequencyPenalty: Double? = null,
+) {
+    fun toJson(): JSONObject =
+        JSONObject()
+            .put("id", id)
+            .put("context_window", contextWindow)
+            .put("max_tokens", maxTokens)
+            .apply {
+                temperature?.let { put("temperature", it) }
+                topP?.let { put("top_p", it) }
+                presencePenalty?.let { put("presence_penalty", it) }
+                frequencyPenalty?.let { put("frequency_penalty", it) }
+            }
+
+    companion object {
+        fun fromJson(obj: JSONObject): StoryBridgeModelSpec? {
+            val id = obj.optString("id").trim()
+            if (id.isEmpty()) return null
+            val cw =
+                if (obj.has("context_window") && !obj.isNull("context_window")) {
+                    obj.optInt("context_window", STORYBRIDGE_DEFAULT_CONTEXT)
+                } else {
+                    STORYBRIDGE_DEFAULT_CONTEXT
+                }
+            val mt =
+                if (obj.has("max_tokens") && !obj.isNull("max_tokens")) {
+                    obj.optInt("max_tokens", STORYBRIDGE_DEFAULT_MAX_OUTPUT)
+                } else {
+                    STORYBRIDGE_DEFAULT_MAX_OUTPUT
+                }
+            fun optNum(key: String): Double? =
+                if (obj.has(key) && !obj.isNull(key)) obj.optDouble(key).takeIf { !it.isNaN() } else null
+            return StoryBridgeModelSpec(
+                id = id,
+                contextWindow = cw,
+                maxTokens = mt,
+                temperature = optNum("temperature"),
+                topP = optNum("top_p"),
+                presencePenalty = optNum("presence_penalty"),
+                frequencyPenalty = optNum("frequency_penalty"),
+            )
+        }
+    }
+}
+
+internal fun parseStoryBridgeModelSpecs(array: JSONArray): List<StoryBridgeModelSpec> {
+    val result = mutableListOf<StoryBridgeModelSpec>()
+    val seen = mutableSetOf<String>()
+    for (i in 0 until array.length()) {
+        val obj = array.optJSONObject(i) ?: continue
+        val spec = StoryBridgeModelSpec.fromJson(obj) ?: continue
+        if (seen.add(spec.id)) result.add(spec)
+    }
+    return result
+}
+
+internal fun buildStoryBridgeModelOptions(
+    specs: List<StoryBridgeModelSpec>,
+    extraModelIds: List<String> = emptyList(),
+): List<ModelOption> {
+    val map = linkedMapOf<String, ModelOption>()
+    for (spec in specs) {
+        val id = spec.id.trim()
+        if (id.isEmpty() || id in map) continue
+        val limit = spec.contextWindow.coerceIn(8192, 2_000_000)
+        val cap = if (spec.maxTokens <= 0) 0 else spec.maxTokens.coerceIn(1, limit - 1)
+        map[id] = ModelOption(id = id, contextLimit = limit, maxOutput = cap)
+    }
+    for (raw in extraModelIds) {
+        val id = raw.trim()
+        if (id.isEmpty() || id in map) continue
+        map[id] = ModelOption(id = id, contextLimit = STORYBRIDGE_DEFAULT_CONTEXT, maxOutput = STORYBRIDGE_DEFAULT_MAX_OUTPUT)
+    }
+    return map.values.toList().ifEmpty {
+        listOf(ModelOption(id = "gpt-4o", contextLimit = STORYBRIDGE_DEFAULT_CONTEXT, maxOutput = STORYBRIDGE_DEFAULT_MAX_OUTPUT))
+    }
+}
 
 internal data class StoryBridgeAccount(
     val id: String,
@@ -59,6 +146,7 @@ internal data class StoryBridgeGateway(
     val apiKey: String,
     val models: List<String>,
     val preferredModel: String,
+    val modelSpecs: List<StoryBridgeModelSpec> = emptyList(),
 )
 
 internal data class StoryBridgeSession(
@@ -67,6 +155,7 @@ internal data class StoryBridgeSession(
     val gatewayUrl: String,
     val models: List<String>,
     val lastSyncAt: String,
+    val modelSpecs: List<StoryBridgeModelSpec> = emptyList(),
 ) {
     val isLoggedIn: Boolean get() = account != null
 }
@@ -154,9 +243,14 @@ internal class StoryBridgeSyncClient(context: Context) {
                 ?.takeIf { it.isNotBlank() }
                 ?.let { runCatching { StoryBridgeAccount.fromJson(JSONObject(it)) }.getOrNull() }
         val gatewayUrl = prefs.getString("gateway_url", null).orEmpty()
+        val specsRaw = prefs.getString("model_specs_json", null).orEmpty()
+        val modelSpecs =
+            if (specsRaw.isBlank()) emptyList()
+            else runCatching { parseStoryBridgeModelSpecs(JSONArray(specsRaw)) }.getOrDefault(emptyList())
         val modelsRaw = prefs.getString("models_json", null).orEmpty()
         val models =
-            if (modelsRaw.isBlank()) emptyList()
+            if (modelSpecs.isNotEmpty()) modelSpecs.map { it.id }
+            else if (modelsRaw.isBlank()) emptyList()
             else runCatching {
                 val arr = JSONArray(modelsRaw)
                 List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
@@ -168,6 +262,7 @@ internal class StoryBridgeSyncClient(context: Context) {
             gatewayUrl = gatewayUrl,
             models = models,
             lastSyncAt = lastSyncAt,
+            modelSpecs = modelSpecs,
         )
     }
 
@@ -179,6 +274,7 @@ internal class StoryBridgeSyncClient(context: Context) {
             .remove("account_json")
             .remove("gateway_url")
             .remove("models_json")
+            .remove("model_specs_json")
             .apply()
     }
 
@@ -334,7 +430,7 @@ internal class StoryBridgeSyncClient(context: Context) {
         putSecret("gateway_key", gatewayKey)
         prefs.edit().putString("gateway_url", gatewayUrl).apply()
 
-        val models = mutableListOf<String>()
+        var modelSpecs = emptyList<StoryBridgeModelSpec>()
         runCatching {
             val req =
                 Request.Builder()
@@ -345,22 +441,17 @@ internal class StoryBridgeSyncClient(context: Context) {
             http.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: JSONArray()
-                    for (i in 0 until arr.length()) {
-                        val id = arr.optJSONObject(i)?.optString("id").orEmpty().trim()
-                        if (id.isNotEmpty() && id !in models) models.add(id)
-                    }
+                    modelSpecs = parseStoryBridgeModelSpecs(arr)
                 }
             }
         }
-        if (models.isEmpty()) {
+        if (modelSpecs.isEmpty()) {
             runCatching {
                 val arr = JSONObject(authedCall("GET", "/api/models")).optJSONArray("models") ?: JSONArray()
-                for (i in 0 until arr.length()) {
-                    val id = arr.optJSONObject(i)?.optString("id").orEmpty().trim()
-                    if (id.isNotEmpty() && id !in models) models.add(id)
-                }
+                modelSpecs = parseStoryBridgeModelSpecs(arr)
             }
         }
+        val models = modelSpecs.map { it.id }
 
         var preferred = ""
         runCatching {
@@ -369,12 +460,16 @@ internal class StoryBridgeSyncClient(context: Context) {
                 .ifEmpty { pref.optString("planning_model").trim() }
         }
         if (preferred.isEmpty() && models.isNotEmpty()) preferred = models.first()
-        prefs.edit().putString("models_json", JSONArray(models).toString()).apply()
+        prefs.edit()
+            .putString("models_json", JSONArray(models).toString())
+            .putString("model_specs_json", JSONArray(modelSpecs.map { it.toJson() }).toString())
+            .apply()
         return StoryBridgeGateway(
             openaiBaseUrl = gatewayUrl,
             apiKey = gatewayKey,
             models = models,
             preferredModel = preferred,
+            modelSpecs = modelSpecs,
         )
     }
 
@@ -384,13 +479,8 @@ internal class StoryBridgeSyncClient(context: Context) {
         overrideModel: String? = null,
         onDone: () -> Unit = {},
     ) {
-        val modelList =
-            (gateway.models + listOfNotNull(overrideModel, gateway.preferredModel))
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .ifEmpty { listOf("gpt-4o") }
-        val options = modelList.map { ModelOption(id = it, contextLimit = 128000, maxOutput = 8192) }
+        val options = buildStoryBridgeModelOptions(gateway.modelSpecs, listOfNotNull(overrideModel, gateway.preferredModel))
+        val modelList = options.map { it.id }
         val provider =
             Provider(
                 id = STORYBRIDGE_PROVIDER_ID,

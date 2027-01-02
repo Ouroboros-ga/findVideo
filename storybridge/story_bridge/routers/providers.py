@@ -389,6 +389,10 @@ async def openai_list_models(
                 "owned_by": item.owned_by or "storybridge",
                 "context_window": item.context_window,
                 "max_tokens": item.max_tokens,
+                "temperature": item.temperature,
+                "top_p": item.top_p,
+                "presence_penalty": item.presence_penalty,
+                "frequency_penalty": item.frequency_penalty,
             }
             for item in items
         ],

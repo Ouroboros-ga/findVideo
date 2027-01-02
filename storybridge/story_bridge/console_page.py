@@ -1537,7 +1537,7 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
       <div class="cover-foot cover-pillars">
         <div>
           <div class="pillar-title">多平台密钥托管</div>
-          <div class="pillar-desc">服务端加密存储，默认 128K 上下文与 8192 输出防截断。</div>
+          <div class="pillar-desc">服务端加密存储，默认 256K 上下文与 32768 输出防截断。</div>
         </div>
         <div>
           <div class="pillar-title">全端实时同步</div>
@@ -1698,7 +1698,7 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
             </div>
             <div class="telemetry-cell">
               <div class="telemetry-label">默认防截断策略</div>
-              <div class="telemetry-val small tabular">128K / 8192</div>
+              <div class="telemetry-val small tabular">256K / 32768</div>
             </div>
             <div class="telemetry-cell">
               <div class="telemetry-label">密钥安全</div>
@@ -1974,26 +1974,26 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
           <details id="advParamsBox" class="adv-panel">
             <summary>
               <span>展开精细调节（默认已配好防截断参数）</span>
-              <span id="advSummaryBadge" class="tag tag-accent tabular">128K / 输出 8192 / 温度 0.80</span>
+              <span id="advSummaryBadge" class="tag tag-accent tabular">256K / 输出 32768 / 温度 0.80</span>
             </summary>
 
             <div class="adv-content">
               <div class="grid-2">
                 <div class="field">
                   <label for="fContext">上下文窗口（tokens）</label>
-                  <input id="fContext" type="number" min="1024" max="4000000" step="1024" value="128000" />
+                  <input id="fContext" type="number" min="1024" max="4000000" step="1024" value="262144" />
                   <div class="chip-group">
                     <button type="button" class="chip-btn" data-set-num="fContext" data-val="32768">32K</button>
                     <button type="button" class="chip-btn" data-set-num="fContext" data-val="65536">64K</button>
                     <button type="button" class="chip-btn" data-set-num="fContext" data-val="128000">128K</button>
-                    <button type="button" class="chip-btn" data-set-num="fContext" data-val="200000">200K</button>
+                    <button type="button" class="chip-btn" data-set-num="fContext" data-val="262144">256K</button>
                     <button type="button" class="chip-btn" data-set-num="fContext" data-val="1000000">1M</button>
                   </div>
                 </div>
 
                 <div class="field">
                   <label for="fMaxTokens">单次最大输出（0 = 模型原生上限）</label>
-                  <input id="fMaxTokens" type="number" min="0" max="200000" step="512" value="8192" />
+                  <input id="fMaxTokens" type="number" min="0" max="200000" step="512" value="32768" />
                   <div class="chip-group">
                     <button type="button" class="chip-btn" data-set-num="fMaxTokens" data-val="4096">4096</button>
                     <button type="button" class="chip-btn" data-set-num="fMaxTokens" data-val="8192">8192</button>
@@ -2075,14 +2075,14 @@ const ACCOUNT_KEY = "sb_panel_account";
 const THEME_KEY = "sb_panel_theme";
 
 const PRESETS = [
-  { name: "DeepSeek 官方", type: "deepseek", url: "https://api.deepseek.com/v1", cw: 128000, mt: 8192, desc: "国产高性价比长文与推理主力", models: ["deepseek-chat", "deepseek-reasoner"] },
-  { name: "硅基流动", type: "siliconflow", url: "https://api.siliconflow.cn/v1", cw: 128000, mt: 8192, desc: "SiliconFlow 国内高速 DeepSeek / Qwen", models: ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1"] },
-  { name: "阿里云百炼", type: "dashscope", url: "https://dashscope.aliyuncs.com/compatible-mode/v1", cw: 128000, mt: 8192, desc: "DashScope 通义千问全系与满血 DeepSeek", models: ["qwen-max", "qwen-plus", "deepseek-v3"] },
-  { name: "OpenAI 官方", type: "openai", url: "https://api.openai.com/v1", cw: 128000, mt: 16384, desc: "GPT-4o / GPT-4.1 / o3 系列", models: ["gpt-4o", "gpt-4.1", "o3-mini"] },
-  { name: "OpenRouter", type: "openrouter", url: "https://openrouter.ai/api/v1", cw: 200000, mt: 16384, desc: "全球模型统一路由（Claude / Gemini 等）", models: ["anthropic/claude-3.7-sonnet", "google/gemini-2.5-pro"] },
-  { name: "Google Gemini", type: "gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", cw: 1000000, mt: 8192, desc: "百万级超长上下文，适合全书检索", models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
-  { name: "火山方舟", type: "volcengine", url: "https://ark.cn-beijing.volces.com/api/v3", cw: 128000, mt: 8192, desc: "Volcengine 字节豆包与推理接入点", models: [] },
-  { name: "自定义兼容接口", type: "openai_compat", url: "", cw: 128000, mt: 8192, desc: "任意中转站、自建 OneAPI 或本地接口", models: [] },
+  { name: "DeepSeek 官方", type: "deepseek", url: "https://api.deepseek.com/v1", cw: 262144, mt: 32768, desc: "国产高性价比长文与推理主力", models: ["deepseek-chat", "deepseek-reasoner"] },
+  { name: "硅基流动", type: "siliconflow", url: "https://api.siliconflow.cn/v1", cw: 262144, mt: 32768, desc: "SiliconFlow 国内高速 DeepSeek / Qwen", models: ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1"] },
+  { name: "阿里云百炼", type: "dashscope", url: "https://dashscope.aliyuncs.com/compatible-mode/v1", cw: 262144, mt: 32768, desc: "DashScope 通义千问全系与满血 DeepSeek", models: ["qwen-max", "qwen-plus", "deepseek-v3"] },
+  { name: "OpenAI 官方", type: "openai", url: "https://api.openai.com/v1", cw: 262144, mt: 32768, desc: "GPT-4o / GPT-4.1 / o3 系列", models: ["gpt-4o", "gpt-4.1", "o3-mini"] },
+  { name: "OpenRouter", type: "openrouter", url: "https://openrouter.ai/api/v1", cw: 262144, mt: 32768, desc: "全球模型统一路由（Claude / Gemini 等）", models: ["anthropic/claude-3.7-sonnet", "google/gemini-2.5-pro"] },
+  { name: "Google Gemini", type: "gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", cw: 1000000, mt: 32768, desc: "百万级超长上下文，适合全书检索", models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
+  { name: "火山方舟", type: "volcengine", url: "https://ark.cn-beijing.volces.com/api/v3", cw: 262144, mt: 32768, desc: "Volcengine 字节豆包与推理接入点", models: [] },
+  { name: "自定义兼容接口", type: "openai_compat", url: "", cw: 262144, mt: 32768, desc: "任意中转站、自建 OneAPI 或本地接口", models: [] },
 ];
 
 const state = {
@@ -2359,8 +2359,8 @@ function syncTemp(val) {
 }
 
 function resetDefaultParams() {
-  $("fContext").value = 128000;
-  $("fMaxTokens").value = 8192;
+  $("fContext").value = 262144;
+  $("fMaxTokens").value = 32768;
   syncTemp(0.8);
   $("fTopP").value = 0.95;
   $("fPres").value = 0;
@@ -2510,7 +2510,7 @@ async function handleProviderSubmit(e) {
   }
 
   const params = {
-    context_window: Number($("fContext").value) || 128000,
+    context_window: Number($("fContext").value) || 262144,
     max_tokens: Number($("fMaxTokens").value) || 0,
     temperature: Number($("fTemp").value),
     top_p: Number($("fTopP").value),

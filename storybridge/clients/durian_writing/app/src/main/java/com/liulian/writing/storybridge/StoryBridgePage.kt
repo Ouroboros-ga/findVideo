@@ -186,6 +186,14 @@ internal fun StoryBridgePage(vm: Notebook, back: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Secondary(session.gatewayUrl.ifBlank { "${session.baseUrl}/v1" })
+                        val activeSpec = session.modelSpecs.firstOrNull { it.id == currentSbModel }
+                        if (activeSpec != null) {
+                            val cwLabel =
+                                if (activeSpec.contextWindow >= 1_000_000) "${activeSpec.contextWindow / 1_000_000}M"
+                                else "${activeSpec.contextWindow / 1024}K"
+                            val outLabel = if (activeSpec.maxTokens <= 0) "不限(原生上限)" else "${activeSpec.maxTokens}"
+                            Secondary("上下文 $cwLabel · 最大输出 $outLabel（温度/采样由云端网关实时生效）")
+                        }
                         if (session.models.isNotEmpty()) {
                             session.models.take(8).forEach { modelId ->
                                 val selected = modelId == currentSbModel
