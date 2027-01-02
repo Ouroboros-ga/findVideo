@@ -542,6 +542,8 @@ class LLMService {
         const NoopExternalCallAuditRepository(),
     AiDataSharingConsentRepository consentRepository =
         const AllowAllAiDataSharingConsentRepository(),
+    Future<String?> Function(String requestUrl, String failedApiKey)?
+        onUnauthorizedRefresh,
   }) : _dio = dio ?? Dio() {
     _dio.interceptors.add(ExternalCallAuditInterceptor(
       repository: auditRepository,
@@ -552,6 +554,53 @@ class LLMService {
       ),
       consentRepository: consentRepository,
     ));
+    if (onUnauthorizedRefresh != null) {
+      _dio.interceptors.add(
+        InterceptorsWrapper(
+          onResponse: (response, handler) async {
+            if (response.statusCode == 401 &&
+                response.requestOptions.extra['_sbRetried'] != true) {
+              final auth =
+                  response.requestOptions.headers['Authorization']?.toString() ??
+                      '';
+              if (auth.toLowerCase().startsWith('bearer ')) {
+                final failedKey = auth.substring(7).trim();
+                try {
+                  final newKey = await onUnauthorizedRefresh(
+                    response.requestOptions.uri.toString(),
+                    failedKey,
+                  );
+                  if (newKey != null &&
+                      newKey.isNotEmpty &&
+                      newKey != failedKey) {
+                    if (response.data is ResponseBody) {
+                      try {
+                        await (response.data as ResponseBody)
+                            .stream
+                            .drain<void>();
+                      } catch (_) {}
+                    }
+                    final retryHeaders = Map<String, dynamic>.from(
+                        response.requestOptions.headers);
+                    retryHeaders['Authorization'] = 'Bearer $newKey';
+                    final retryExtra = Map<String, dynamic>.from(
+                        response.requestOptions.extra);
+                    retryExtra['_sbRetried'] = true;
+                    final retryOptions = response.requestOptions.copyWith(
+                      headers: retryHeaders,
+                      extra: retryExtra,
+                    );
+                    final retried = await _dio.fetch<dynamic>(retryOptions);
+                    return handler.resolve(retried);
+                  }
+                } catch (_) {}
+              }
+            }
+            handler.next(response);
+          },
+        ),
+      );
+    }
   }
 
   /// Token for the in-flight request so cancellation actually aborts the

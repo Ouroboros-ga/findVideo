@@ -52,7 +52,7 @@ def create_mock_sillytavern_app() -> FastAPI:
         return f"""
         <!doctype html>
         <html lang="zh-CN"><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
-        <title>私密酒馆 · 本地工作台</title>
+        <title>NativeTavern · 本地工作台</title>
         <style>
           body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#140f18;color:#f5effa;padding:24px;line-height:1.6}}
           .card{{max-width:680px;margin:0 auto;background:#1f1626;border:1px solid #382847;border-radius:16px;padding:24px;box-shadow:0 12px 32px rgba(0,0,0,.35)}}
@@ -63,7 +63,7 @@ def create_mock_sillytavern_app() -> FastAPI:
         <body>
           <div class="card">
             <span class="pill">SillyTavern 本地模拟会话：{handle}</span>
-            <h1 style="margin:14px 0 6px;font-size:22px">私密酒馆 · 角色互动工作台</h1>
+            <h1 style="margin:14px 0 6px;font-size:22px">NativeTavern · 角色互动工作台</h1>
             <p style="color:#c8b7d6;margin-top:0">SSO 同源 Cookie 已透传。你在「共享资产库」编辑的世界书、角色卡与预设均会自动原子写入当前账号目录。</p>
             <div class="box">
               <strong>文件上传通道验证（PNG 角色卡 / JSON 世界书）：</strong><br/>

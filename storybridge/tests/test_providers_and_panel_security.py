@@ -336,3 +336,104 @@ async def test_panel_access_code_rate_limit_and_disable_docs(tmp_path: Path) -> 
         )
         assert locked.status_code == 429
         assert "retry-after" in {k.lower() for k in locked.headers.keys()}
+
+
+@pytest.mark.asyncio
+async def test_v1_chat_completions_sanitizes_extended_samplers_and_honors_max_completion_tokens(
+    api_client: httpx.AsyncClient,
+) -> None:
+    captured: list[dict] = []
+
+    def _mock_upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions"):
+            captured.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]},
+            )
+        return httpx.Response(404)
+
+    llm_gateway.set_test_transport(httpx.MockTransport(_mock_upstream))
+    alice_h = await login_headers(api_client, "alice", "alice-pass")
+
+    # 1. Strict OpenAI-compatible provider (deepseek)
+    await api_client.post(
+        "/api/providers",
+        headers=alice_h,
+        json={
+            "name": "DeepSeek",
+            "provider_type": "deepseek",
+            "base_url": "https://api.deepseek.com/v1",
+            "api_key": "sk-ds-test",
+            "models": ["deepseek-chat", "o3-mini"],
+        },
+    )
+    # 2. Extended-sampler provider (openrouter)
+    await api_client.post(
+        "/api/providers",
+        headers=alice_h,
+        json={
+            "name": "OpenRouter",
+            "provider_type": "openrouter",
+            "base_url": "https://openrouter.ai/api/v1",
+            "api_key": "sk-or-test",
+            "models": ["or-model"],
+        },
+    )
+
+    rev = (await api_client.post("/api/providers/gateway-key/reveal", headers=alice_h)).json()
+    gw_h = {"Authorization": f"Bearer {rev['full_key']}"}
+
+    # DeepSeek: extended samplers stripped, max_completion_tokens honored as max_tokens
+    r1 = await api_client.post(
+        "/v1/chat/completions",
+        headers=gw_h,
+        json={
+            "model": "deepseek-chat",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_completion_tokens": 4096,
+            "top_k": 40,
+            "min_p": 0.05,
+            "repetition_penalty": 1.1,
+            "tfs_z": 0.9,
+        },
+    )
+    assert r1.status_code == 200
+    body1 = captured[-1]
+    assert body1["max_tokens"] == 4096
+    for field in ("top_k", "min_p", "repetition_penalty", "tfs_z", "max_completion_tokens"):
+        assert field not in body1
+
+    # Reasoning model (o3-mini): max_completion_tokens honored and forwarded as max_completion_tokens
+    r2 = await api_client.post(
+        "/v1/chat/completions",
+        headers=gw_h,
+        json={
+            "model": "o3-mini",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_completion_tokens": 8192,
+            "top_k": 40,
+        },
+    )
+    assert r2.status_code == 200
+    body2 = captured[-1]
+    assert body2["max_completion_tokens"] == 8192
+    assert "max_tokens" not in body2
+    assert "top_k" not in body2
+
+    # OpenRouter: extended samplers preserved
+    r3 = await api_client.post(
+        "/v1/chat/completions",
+        headers=gw_h,
+        json={
+            "model": "or-model",
+            "messages": [{"role": "user", "content": "hi"}],
+            "top_k": 40,
+            "min_p": 0.05,
+        },
+    )
+    assert r3.status_code == 200
+    body3 = captured[-1]
+    assert body3["top_k"] == 40
+    assert body3["min_p"] == pytest.approx(0.05)
+

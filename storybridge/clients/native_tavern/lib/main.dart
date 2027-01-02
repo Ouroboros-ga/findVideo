@@ -6,6 +6,7 @@ import 'package:native_tavern/core/services/initialization_service.dart';
 import 'package:native_tavern/data/repositories/character_repository.dart';
 import 'package:native_tavern/data/repositories/chat_repository.dart';
 import 'package:native_tavern/data/repositories/world_info_repository.dart';
+import 'package:native_tavern/data/services/storybridge_service.dart';
 import 'package:native_tavern/domain/services/llm_service.dart';
 import 'package:native_tavern/domain/services/import_service.dart';
 import 'package:native_tavern/domain/services/ai_data_sharing_consent_service.dart';
@@ -13,6 +14,7 @@ import 'package:native_tavern/domain/services/external_call_audit_service.dart';
 import 'package:native_tavern/presentation/providers/ai_data_sharing_consent_providers.dart';
 import 'package:native_tavern/presentation/providers/external_call_audit_providers.dart';
 import 'package:native_tavern/presentation/providers/settings_providers.dart';
+import 'package:native_tavern/presentation/providers/storybridge_providers.dart';
 import 'package:native_tavern/presentation/screens/import/import_screen.dart';
 
 void main() async {
@@ -36,9 +38,11 @@ void main() async {
   );
   final aiDataSharingConsent =
       SharedPreferencesAiDataSharingConsentRepository(prefs);
+  final storyBridgeService = StoryBridgeService(prefs);
   final llmService = LLMService(
     auditRepository: externalCallAudit,
     consentRepository: aiDataSharingConsent,
+    onUnauthorizedRefresh: storyBridgeService.refreshGatewayKeyForUrl,
   );
   final importService = ImportService(initData.dataPath);
 
@@ -55,6 +59,7 @@ void main() async {
         worldInfoRepositoryProvider.overrideWithValue(worldInfoRepo),
 
         // Services
+        storyBridgeServiceProvider.overrideWithValue(storyBridgeService),
         llmServiceProvider.overrideWithValue(llmService),
         importServiceProvider.overrideWithValue(importService),
         externalCallAuditRepositoryProvider.overrideWithValue(

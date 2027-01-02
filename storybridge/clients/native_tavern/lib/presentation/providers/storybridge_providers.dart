@@ -89,7 +89,19 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
             selectedModel: _ref.read(llmConfigProvider).model,
             lastSyncAt: _service.lastSyncAt,
           ),
-        );
+        ) {
+    _service.onGatewayKeyUpdated = (newKey) {
+      if (_ref.read(llmConfigProvider).provider == LLMProvider.openAICompatible) {
+        _ref.read(llmConfigProvider.notifier).updateApiKey(newKey);
+      }
+    };
+  }
+
+  @override
+  void dispose() {
+    _service.onGatewayKeyUpdated = null;
+    super.dispose();
+  }
 
   void _applyModelSpecToLlmConfig(
     LLMConfigNotifier notifier,
@@ -206,7 +218,7 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
     await notifier.flushPersistence();
     state = state.copyWith(
       selectedModel: modelId,
-      statusMessage: '已切换当前酒馆模型为：$modelId',
+      statusMessage: '已切换当前模型为：$modelId',
       clearError: true,
     );
   }
@@ -251,11 +263,25 @@ class StoryBridgeNotifier extends StateNotifier<StoryBridgeState> {
         charRepo: charRepo,
         wiRepo: wiRepo,
       );
-      state = state.copyWith(
-        isSyncing: false,
-        lastSyncAt: _service.lastSyncAt,
-        statusMessage: '已推送 ${result.charactersCount} 张角色卡、${result.worldbooksCount} 本世界书到云端',
-      );
+      if (result.failedCount > 0) {
+        final hasSuccess = (result.charactersCount + result.worldbooksCount) > 0;
+        state = state.copyWith(
+          isSyncing: false,
+          lastSyncAt: _service.lastSyncAt,
+          statusMessage: hasSuccess
+              ? '已推送 ${result.charactersCount} 张角色卡、${result.worldbooksCount} 本世界书到云端'
+              : null,
+          clearStatus: !hasSuccess,
+          errorMessage: '有 ${result.failedCount} 项推送失败：${result.errors.take(3).join('；')}',
+        );
+      } else {
+        state = state.copyWith(
+          isSyncing: false,
+          lastSyncAt: _service.lastSyncAt,
+          statusMessage: '已推送 ${result.charactersCount} 张角色卡、${result.worldbooksCount} 本世界书到云端',
+          clearError: true,
+        );
+      }
     } catch (e) {
       state = state.copyWith(
         isSyncing: false,

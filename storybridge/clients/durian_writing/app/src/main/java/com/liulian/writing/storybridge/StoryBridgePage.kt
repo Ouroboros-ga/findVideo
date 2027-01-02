@@ -299,7 +299,7 @@ internal fun StoryBridgePage(vm: Notebook, back: () -> Unit) {
                         ActionLine(
                             InkIcon.Upload,
                             "推送当前作品素材到云端",
-                            "上传本地新增的角色卡与设定条目",
+                            "上传或更新当前作品的角色卡与设定条目",
                         ) {
                             if (busy) return@ActionLine
                             busy = true
@@ -309,7 +309,12 @@ internal fun StoryBridgePage(vm: Notebook, back: () -> Unit) {
                                 runCatching {
                                     val s = client.pushBookMaterials(vm)
                                     session = client.loadSession()
-                                    statusText = "已推送 ${s.characters} 角色、${s.worldEntries} 条设定到云端"
+                                    if (s.characters > 0 || s.worldEntries > 0 || s.failed == 0) {
+                                        statusText = "已推送 ${s.characters} 角色、${s.worldEntries} 条设定到云端"
+                                    }
+                                    if (s.failed > 0) {
+                                        errorText = "有 ${s.failed} 项推送失败：${s.errors.take(2).joinToString("；")}"
+                                    }
                                 }.onFailure { errorText = it.message ?: "推送失败" }
                                 busy = false
                             }

@@ -1528,9 +1528,9 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
       </div>
 
       <div class="cover-body">
-        <h2 class="cover-title">长文创作与私密酒馆<br />统一控制中枢</h2>
+        <h2 class="cover-title">长文创作与 NativeTavern<br />统一控制中枢</h2>
         <p class="cover-lead">
-          把多平台大模型密钥、长文防截断参数、手机端模型分工，以及小说工坊与私密酒馆的隔离工作台，收拢在一处安静可靠的私人空间。
+          把多平台大模型密钥、长文防截断参数、手机端模型分工，以及小说工坊与 NativeTavern 的隔离工作台，收拢在一处安静可靠的私人空间。
         </p>
       </div>
 
@@ -1545,7 +1545,7 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
         </div>
         <div>
           <div class="pillar-title">无感单点直达</div>
-          <div class="pillar-desc">一次验证即可进入小说工坊与私密酒馆隔离槽位。</div>
+          <div class="pillar-desc">一次验证即可进入小说工坊与 NativeTavern 隔离槽位。</div>
         </div>
       </div>
     </section>
@@ -1651,7 +1651,7 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
         </button>
         <button type="button" class="launch-mini is-tavern" data-action="open-workbench" data-target="tavern">
-          <span style="display:inline-flex;align-items:center;gap:8px"><span class="dot"></span>私密酒馆</span>
+          <span style="display:inline-flex;align-items:center;gap:8px"><span class="dot"></span>NativeTavern</span>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
         </button>
       </div>
@@ -1750,11 +1750,11 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
 
               <div class="role-card">
                 <div>
-                  <div class="role-title">私密酒馆扮演</div>
+                  <div class="role-title">NativeTavern 扮演</div>
                   <p class="role-desc">用于角色对话与沉浸式互动，可搭配稍高温度（0.85 至 1.1）释放表现力。</p>
                 </div>
                 <div class="field" style="margin:0">
-                  <label for="prefRoleplay" class="visually-hidden">私密酒馆扮演模型</label>
+                  <label for="prefRoleplay" class="visually-hidden">NativeTavern 扮演模型</label>
                   <select id="prefRoleplay" name="roleplay_model" data-spec-target="specRoleplay"></select>
                 </div>
                 <div id="specRoleplay" class="role-spec"></div>
@@ -1785,7 +1785,7 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
           <div class="page-header">
             <div>
               <h1 id="gatewayHeading">聚合网关</h1>
-              <p class="page-desc">一套标准 OpenAI 兼容地址与密钥，可供私密酒馆、小说工坊或任意第三方客户端共用，并自动注入你的长文防截断参数。</p>
+              <p class="page-desc">一套标准 OpenAI 兼容地址与密钥，可供 NativeTavern、小说工坊或任意第三方客户端共用，并自动注入你的长文防截断参数。</p>
             </div>
             <button type="button" class="btn-outline" data-action="ask-rotate-key">重置聚合密钥</button>
           </div>
@@ -1813,7 +1813,7 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
 
             <div class="guide-grid">
               <div class="guide-card">
-                <h3>在私密酒馆（SillyTavern）中接入</h3>
+                <h3>在 NativeTavern（SillyTavern）中接入</h3>
                 <p>打开 API 连接 → 选择「Chat Completion」→ 来源选「Custom (OpenAI-compatible)」，填入左侧的聚合 API 地址与密钥即可调用所有已启用模型。</p>
               </div>
               <div class="guide-card">
@@ -1852,12 +1852,12 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
             <article class="desk-card is-tavern">
               <div>
                 <div class="desk-kicker">SillyTavern</div>
-                <h2>私密酒馆</h2>
+                <h2>NativeTavern</h2>
                 <p>专注角色扮演、世界书触发与多轮灵感碰撞。聊出的精彩桥段可在手机 App 中一键润色回流至小说正文。</p>
               </div>
               <div>
                 <button type="button" class="btn-tavern" data-action="open-workbench" data-target="tavern">
-                  进入私密酒馆
+                  进入 NativeTavern
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
                 </button>
               </div>
@@ -1868,7 +1868,7 @@ LOCAL_CONSOLE_HTML = r"""<!doctype html>
             <div class="panel-head">
               <div>
                 <h2 class="panel-title">共享资产库</h2>
-                <p class="panel-sub">中心库作为唯一真相源，自动双向同步至小说工坊、私密酒馆与手机 App。</p>
+                <p class="panel-sub">中心库作为唯一真相源，自动双向同步至小说工坊、NativeTavern 与手机 App。</p>
               </div>
             </div>
 
@@ -2819,7 +2819,7 @@ function renderAssetList() {
   const labelMap = { worldbooks: "世界书", characters: "角色卡", scripts: "剧本", presets: "文风预设" };
 
   if (!items.length) {
-    $("assetListBody").innerHTML = `<div class="field-hint" style="padding:12px 4px">当前尚未收录${labelMap[key]}。在手机 App、小说工坊或私密酒馆中创建并同步后，会展示在这里。</div>`;
+    $("assetListBody").innerHTML = `<div class="field-hint" style="padding:12px 4px">当前尚未收录${labelMap[key]}。在手机 App、小说工坊或 NativeTavern 中创建并同步后，会展示在这里。</div>`;
     return;
   }
 
@@ -2841,7 +2841,7 @@ function renderAssetList() {
 }
 
 async function openWorkbench(target) {
-  const label = target === "novel" ? "小说工坊" : "私密酒馆";
+  const label = target === "novel" ? "小说工坊" : "NativeTavern";
   try {
     const t = await api("/api/sso/tickets", { method: "POST", body: JSON.stringify({ target }) });
     window.open(t.callback_url || t.callback_path, "_blank", "noopener");

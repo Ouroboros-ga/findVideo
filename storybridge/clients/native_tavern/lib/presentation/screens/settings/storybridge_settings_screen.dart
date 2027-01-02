@@ -202,7 +202,7 @@ class _StoryBridgeSettingsScreenState
                             : sb.availableModels.first,
                         isExpanded: true,
                         decoration: const InputDecoration(
-                          labelText: '当前酒馆模型',
+                          labelText: '当前模型',
                           border: OutlineInputBorder(),
                         ),
                         items: sb.availableModels

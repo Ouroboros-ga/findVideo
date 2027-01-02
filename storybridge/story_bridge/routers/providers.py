@@ -25,6 +25,7 @@ from ..llm_gateway import (
     probe_provider_models,
     resolve_provider_for_model,
     row_to_provider_out,
+    sanitize_upstream_chat_payload,
 )
 from ..models import (
     GatewayKeyOut,
@@ -432,7 +433,7 @@ async def openai_chat_completions(
 
     override_params = {
         k: payload[k]
-        for k in ("max_tokens", "temperature", "top_p", "presence_penalty", "frequency_penalty")
+        for k in ("max_tokens", "max_completion_tokens", "temperature", "top_p", "presence_penalty", "frequency_penalty")
         if k in payload and payload[k] is not None
     }
     merged = merge_generation_params(upstream_model, provider_params, override_params)
@@ -442,6 +443,7 @@ async def openai_chat_completions(
     for k in ("max_tokens", "max_completion_tokens", "temperature", "top_p", "presence_penalty", "frequency_penalty"):
         upstream_body.pop(k, None)
     upstream_body.update(merged)
+    sanitize_upstream_chat_payload(upstream_body, row["provider_type"], row["base_url"])
 
     norm_url = normalize_openai_base_url(row["base_url"])
     headers = _build_headers(api_key, extra_headers)

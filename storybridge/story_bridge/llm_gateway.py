@@ -58,6 +58,38 @@ def _is_deepseek_reasoner(model: str) -> bool:
     return "deepseek-reasoner" in name or name.endswith("-r1")
 
 
+EXTENDED_SAMPLER_FIELDS: tuple[str, ...] = (
+    "top_k",
+    "min_p",
+    "top_a",
+    "typical_p",
+    "tfs_z",
+    "repetition_penalty",
+    "repeat_penalty",
+    "mirostat",
+    "mirostat_tau",
+    "mirostat_eta",
+)
+EXTENDED_SAMPLER_PROVIDER_TYPES: frozenset[str] = frozenset(
+    {"openrouter", "ollama", "koboldcpp", "vllm", "llamacpp", "lmstudio", "local"}
+)
+
+
+def sanitize_upstream_chat_payload(
+    payload: dict[str, Any],
+    provider_type: str,
+    base_url: str,
+) -> dict[str, Any]:
+    """Strip non-standard sampler fields for strict OpenAI-compatible upstreams."""
+    ptype = (provider_type or "").strip().lower()
+    url_lower = (base_url or "").strip().lower()
+    allow_extended = ptype in EXTENDED_SAMPLER_PROVIDER_TYPES or "openrouter.ai" in url_lower
+    if not allow_extended:
+        for key in EXTENDED_SAMPLER_FIELDS:
+            payload.pop(key, None)
+    return payload
+
+
 def merge_generation_params(
     model: str,
     provider_params: GenerationParams,
@@ -71,7 +103,10 @@ def merge_generation_params(
             return overrides[key]
         return default_val
 
-    max_tokens = _pick("max_tokens", provider_params.max_tokens)
+    requested_max = overrides.get("max_tokens")
+    if requested_max is None:
+        requested_max = overrides.get("max_completion_tokens")
+    max_tokens = requested_max if requested_max is not None else provider_params.max_tokens
     temperature = _pick("temperature", provider_params.temperature)
     top_p = _pick("top_p", provider_params.top_p)
     presence_penalty = _pick("presence_penalty", provider_params.presence_penalty)

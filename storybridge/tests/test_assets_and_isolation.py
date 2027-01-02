@@ -274,3 +274,64 @@ async def test_delete_assets_cleans_up_sillytavern_files_preventing_ghost_rescan
     scan = (await api_client.post("/api/sync/sillytavern/scan", headers=alice_h)).json()
     assert scan["items"] == []
 
+
+@pytest.mark.asyncio
+async def test_put_worldbook_replaces_entries_atomically_and_omission_preserves(
+    api_client: httpx.AsyncClient,
+    test_env: dict,
+) -> None:
+    alice_h = await login_headers(api_client, "alice", "alice-pass")
+    created = (
+        await api_client.post(
+            "/api/worldbooks",
+            headers=alice_h,
+            json={
+                "name": "同步测试世界书",
+                "description": "初始描述",
+                "entries": [
+                    {"uid": 0, "comment": "条目A", "content": "内容A", "keys": ["A"], "sort_order": 10},
+                    {"uid": 1, "comment": "条目B", "content": "内容B", "keys": ["B"], "sort_order": 20},
+                ],
+            },
+        )
+    ).json()
+    wb_id = created["id"]
+    assert len(created["entries"]) == 2
+
+    # PUT without entries preserves existing entries
+    meta_upd = (
+        await api_client.put(
+            f"/api/worldbooks/{wb_id}",
+            headers=alice_h,
+            json={"description": "仅更新描述"},
+        )
+    ).json()
+    assert meta_upd["description"] == "仅更新描述"
+    assert len(meta_upd["entries"]) == 2
+
+    # PUT with entries atomically replaces (edits A, deletes B, adds C) and pushes to ST file
+    full_upd = (
+        await api_client.put(
+            f"/api/worldbooks/{wb_id}",
+            headers=alice_h,
+            json={
+                "name": "同步测试世界书",
+                "description": "已更新条目",
+                "entries": [
+                    {"uid": 0, "comment": "条目A-修订", "content": "新内容A", "keys": ["A"], "sort_order": 10},
+                    {"uid": 2, "comment": "条目C", "content": "新内容C", "keys": ["C"], "sort_order": 30},
+                ],
+            },
+        )
+    ).json()
+    assert len(full_upd["entries"]) == 2
+    comments = [e["comment"] for e in full_upd["entries"]]
+    assert comments == ["条目A-修订", "条目C"]
+
+    st_file = Path(test_env["settings"].st_data_root) / "alice" / "worlds" / "同步测试世界书.json"
+    assert st_file.exists()
+    st_json = json.loads(st_file.read_text(encoding="utf-8"))
+    st_comments = [v["comment"] for v in st_json["entries"].values()]
+    assert sorted(st_comments) == ["条目A-修订", "条目C"]
+
+

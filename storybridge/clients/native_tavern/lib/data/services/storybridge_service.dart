@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:image/image.dart' as img;
+import 'package:native_tavern/core/utils/path_utils.dart';
 import 'package:native_tavern/data/models/character.dart';
 import 'package:native_tavern/data/models/world_info.dart';
 import 'package:native_tavern/data/repositories/character_repository.dart';
@@ -144,10 +147,14 @@ class StoryBridgeLoginResult {
 class StoryBridgeSyncResult {
   final int charactersCount;
   final int worldbooksCount;
+  final int failedCount;
+  final List<String> errors;
 
   const StoryBridgeSyncResult({
     required this.charactersCount,
     required this.worldbooksCount,
+    this.failedCount = 0,
+    this.errors = const [],
   });
 }
 
@@ -172,6 +179,8 @@ class StoryBridgeService {
   final FlutterSecureStorage _secure;
   final Dio _dio;
   Future<bool>? _refreshInFlight;
+  Future<StoryBridgeGatewayInfo>? _gatewayRefreshInFlight;
+  void Function(String newKey)? onGatewayKeyUpdated;
 
   StoryBridgeService(
     this._prefs, {
@@ -253,6 +262,49 @@ class StoryBridgeService {
 
   Future<String?> getAccessToken() => _secure.read(key: _kAccessToken);
   Future<String?> getGatewayKey() => _secure.read(key: _kGatewayKey);
+
+  Future<String?> refreshGatewayKeyForUrl(
+    String requestUrl,
+    String failedApiKey,
+  ) async {
+    if (!(await hasSession())) return null;
+    final rawGateway = (savedGatewayUrl ?? '').trim();
+    String expectedBase;
+    try {
+      expectedBase = rawGateway.isNotEmpty
+          ? rawGateway
+          : '${normalizeBaseUrl(savedBaseUrl)}/v1';
+    } catch (_) {
+      return null;
+    }
+    while (expectedBase.endsWith('/')) {
+      expectedBase = expectedBase.substring(0, expectedBase.length - 1);
+    }
+    if (requestUrl != expectedBase && !requestUrl.startsWith('$expectedBase/')) {
+      return null;
+    }
+    final failedTrimmed = failedApiKey.trim();
+    final cached = ((await getGatewayKey()) ?? '').trim();
+    if (cached.isNotEmpty && cached != failedTrimmed) {
+      onGatewayKeyUpdated?.call(cached);
+      return cached;
+    }
+    final future = _gatewayRefreshInFlight ??= fetchGatewayInfo();
+    try {
+      final gw = await future;
+      if (gw.apiKey.isNotEmpty && gw.apiKey != failedTrimmed) {
+        onGatewayKeyUpdated?.call(gw.apiKey);
+        return gw.apiKey;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      if (identical(_gatewayRefreshInFlight, future)) {
+        _gatewayRefreshInFlight = null;
+      }
+    }
+  }
 
   Future<bool> hasSession() async {
     final token = await _secure.read(key: _kAccessToken);
@@ -714,6 +766,32 @@ class StoryBridgeService {
     return StoryBridgeSyncResult(charactersCount: chars, worldbooksCount: wbs);
   }
 
+  Future<Uint8List?> _loadAvatarPngBytes(Character ch) async {
+    final rawPath = ch.assets?.avatarPath?.trim();
+    if (rawPath == null || rawPath.isEmpty) return null;
+    try {
+      final absPath = await PathUtils.toAbsolutePath(rawPath);
+      var file = File(absPath);
+      if (!(await file.exists())) {
+        file = File(rawPath);
+      }
+      if (!(await file.exists())) return null;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) return null;
+      final isPng = bytes.length >= 8 &&
+          bytes[0] == 0x89 &&
+          bytes[1] == 0x50 &&
+          bytes[2] == 0x4E &&
+          bytes[3] == 0x47;
+      if (isPng) return bytes;
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) return null;
+      return Uint8List.fromList(img.encodePng(decoded));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<StoryBridgeSyncResult> pushAll({
     required ImportService importService,
     required CharacterRepository charRepo,
@@ -725,49 +803,71 @@ class StoryBridgeService {
     };
     final localChars = await charRepo.getAllCharacters();
     var pushedChars = 0;
+    var failedCount = 0;
+    final errors = <String>[];
+
+    Future<void> createRemoteChar(Character ch) async {
+      final avatarBytes = await _loadAvatarPngBytes(ch);
+      final pngBytes = await importService.exportToPng(ch, avatarBytes);
+      final formData = FormData.fromMap({
+        'file': MultipartFile.fromBytes(
+          pngBytes,
+          filename: '${ch.name.replaceAll(RegExp(r'[^a-zA-Z0-9_\-\u4e00-\u9fa5]'), '_')}.png',
+        ),
+      });
+      final created = await _authedRequest<Map<String, dynamic>>(
+        'POST',
+        '/api/characters/import',
+        data: formData,
+      );
+      final newRemoteId = (created.data?['id'] ?? '').toString();
+      if (newRemoteId.isNotEmpty) {
+        charMap[newRemoteId] = ch.id;
+        pushedChars++;
+      } else {
+        throw Exception('云端未返回角色卡 ID');
+      }
+    }
 
     for (final ch in localChars) {
       final remoteId = charReverse[ch.id];
       try {
         if (remoteId != null) {
-          await _authedRequest<Map<String, dynamic>>(
-            'PUT',
-            '/api/characters/$remoteId',
-            data: {
-              'name': ch.name,
-              'description': ch.description,
-              'personality': ch.personality,
-              'scenario': ch.scenario,
-              'first_mes': ch.firstMessage,
-              'mes_example': ch.exampleMessages,
-              'alternate_greetings': ch.alternateGreetings,
-              'tags': ch.tags,
-              'creator_notes': ch.creatorNotes,
-              'system_prompt': ch.systemPrompt,
-              'post_history_instructions': ch.postHistoryInstructions,
-            },
-          );
-          pushedChars++;
-        } else {
-          final pngBytes = await importService.exportToPng(ch, null);
-          final formData = FormData.fromMap({
-            'file': MultipartFile.fromBytes(
-              pngBytes,
-              filename: '${ch.name.replaceAll(RegExp(r'[^a-zA-Z0-9_\-\u4e00-\u9fa5]'), '_')}.png',
-            ),
-          });
-          final created = await _authedRequest<Map<String, dynamic>>(
-            'POST',
-            '/api/characters/import',
-            data: formData,
-          );
-          final newRemoteId = (created.data?['id'] ?? '').toString();
-          if (newRemoteId.isNotEmpty) {
-            charMap[newRemoteId] = ch.id;
+          try {
+            await _authedRequest<Map<String, dynamic>>(
+              'PUT',
+              '/api/characters/$remoteId',
+              data: {
+                'name': ch.name,
+                'description': ch.description,
+                'personality': ch.personality,
+                'scenario': ch.scenario,
+                'first_mes': ch.firstMessage,
+                'mes_example': ch.exampleMessages,
+                'alternate_greetings': ch.alternateGreetings,
+                'tags': ch.tags,
+                'creator_notes': ch.creatorNotes,
+                'system_prompt': ch.systemPrompt,
+                'post_history_instructions': ch.postHistoryInstructions,
+                'v2_extensions': ch.extensionsForExport(),
+              },
+            );
             pushedChars++;
+          } on StoryBridgeHttpException catch (e) {
+            if (e.statusCode == 404) {
+              charMap.remove(remoteId);
+              await createRemoteChar(ch);
+            } else {
+              rethrow;
+            }
           }
+        } else {
+          await createRemoteChar(ch);
         }
-      } catch (_) {}
+      } catch (e) {
+        failedCount++;
+        errors.add('角色「${ch.name}」: ${e.toString().replaceFirst('Exception: ', '')}');
+      }
     }
     await _saveIdMap(_kCharIdMap, charMap);
 
@@ -778,55 +878,76 @@ class StoryBridgeService {
     final localWbs = await wiRepo.getAllWorldInfos();
     var pushedWbs = 0;
 
+    Map<String, dynamic> buildWbPayload(WorldInfo wb) => {
+          'name': wb.name,
+          'description': wb.description ?? '',
+          'tags': wb.tags,
+          'entries': wb.entries.asMap().entries.map((entryPair) {
+            final e = entryPair.value;
+            return {
+              'uid': entryPair.key,
+              'comment': e.comment,
+              'content': e.content,
+              'keys': e.keys,
+              'secondary_keys': e.secondaryKeys,
+              'constant': e.constant,
+              'selective': e.selective,
+              'enabled': e.enabled,
+              'position': e.position.index,
+              'sort_order': e.insertionOrder,
+            };
+          }).toList(),
+        };
+
+    Future<void> createRemoteWb(WorldInfo wb) async {
+      final created = await _authedRequest<Map<String, dynamic>>(
+        'POST',
+        '/api/worldbooks',
+        data: buildWbPayload(wb),
+      );
+      final newRemoteId = (created.data?['id'] ?? '').toString();
+      if (newRemoteId.isNotEmpty) {
+        wbMap[newRemoteId] = wb.id;
+        pushedWbs++;
+      } else {
+        throw Exception('云端未返回世界书 ID');
+      }
+    }
+
     for (final wb in localWbs) {
       final remoteId = wbReverse[wb.id];
       try {
         if (remoteId != null) {
-          await _authedRequest<Map<String, dynamic>>(
-            'PUT',
-            '/api/worldbooks/$remoteId',
-            data: {
-              'name': wb.name,
-              'description': wb.description ?? '',
-              'tags': wb.tags,
-            },
-          );
-          pushedWbs++;
-        } else {
-          final created = await _authedRequest<Map<String, dynamic>>(
-            'POST',
-            '/api/worldbooks',
-            data: {
-              'name': wb.name,
-              'description': wb.description ?? '',
-              'tags': wb.tags,
-              'entries': wb.entries.asMap().entries.map((entryPair) {
-                final e = entryPair.value;
-                return {
-                  'uid': entryPair.key,
-                  'comment': e.comment,
-                  'content': e.content,
-                  'keys': e.keys,
-                  'secondary_keys': e.secondaryKeys,
-                  'constant': e.constant,
-                  'selective': e.selective,
-                  'enabled': e.enabled,
-                  'position': e.position.index,
-                  'sort_order': e.insertionOrder,
-                };
-              }).toList(),
-            },
-          );
-          final newRemoteId = (created.data?['id'] ?? '').toString();
-          if (newRemoteId.isNotEmpty) {
-            wbMap[newRemoteId] = wb.id;
+          try {
+            await _authedRequest<Map<String, dynamic>>(
+              'PUT',
+              '/api/worldbooks/$remoteId',
+              data: buildWbPayload(wb),
+            );
             pushedWbs++;
+          } on StoryBridgeHttpException catch (e) {
+            if (e.statusCode == 404) {
+              wbMap.remove(remoteId);
+              await createRemoteWb(wb);
+            } else {
+              rethrow;
+            }
           }
+        } else {
+          await createRemoteWb(wb);
         }
-      } catch (_) {}
+      } catch (e) {
+        failedCount++;
+        errors.add('世界书「${wb.name}」: ${e.toString().replaceFirst('Exception: ', '')}');
+      }
     }
     await _saveIdMap(_kWbIdMap, wbMap);
     await _prefs.setString(_kLastSyncAt, DateTime.now().toIso8601String());
-    return StoryBridgeSyncResult(charactersCount: pushedChars, worldbooksCount: pushedWbs);
+    return StoryBridgeSyncResult(
+      charactersCount: pushedChars,
+      worldbooksCount: pushedWbs,
+      failedCount: failedCount,
+      errors: errors,
+    );
   }
 }

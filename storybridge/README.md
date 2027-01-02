@@ -1,4 +1,4 @@
-# StoryBridge · 小说工坊 & 私密酒馆
+# StoryBridge · 小说工坊 & NativeTavern
 
 个人 AI 长篇小说创作（MuMuAINovel）与细腻互动推演（SillyTavern）的一体化本地验证、生产部署模板与双风味 Android 工程。
 
@@ -21,7 +21,7 @@ storybridge/
 ├── tests/                  # 接缝 1：HTTP/ASGI 边界全量集成测试
 ├── deploy/                 # 生产部署模板（Caddyfile + docker-compose.yml + PG 三库隔离脚本）
 ├── clients/                # 两个成熟开源客户端（保留各自原版 UI/UX）
-│   ├── native_tavern/      # 「私密酒馆」基于 miaoxworld/NativeTavern (Flutter, GPL-3.0)
+│   ├── native_tavern/      # 「NativeTavern」基于 miaoxworld/NativeTavern (Flutter, GPL-3.0)
 │   └── durian_writing/     # 「小说工坊」基于 0209cc/durian_writing (Kotlin/Compose, GPL-3.0)
 ├── android/                # 原有 Kotlin + Jetpack Compose 壳（历史归档参考）
 └── start-local.ps1         # Windows 一键本地联调启动脚本
@@ -42,7 +42,7 @@ cd storybridge
 .\start-local.ps1
 ```
 启动后会提供：
-- **本地联调控制台**：`http://127.0.0.1:8080/`（可直接登录并一键跳转小说工坊 `/novel/`、私密酒馆 `/tavern/` 与查看共享资产）
+- **本地联调控制台**：`http://127.0.0.1:8080/`（可直接登录并一键跳转小说工坊 `/novel/`、NativeTavern `/tavern/` 与查看共享资产）
 - **OpenAPI / Swagger 文档**：`http://127.0.0.1:8080/docs`
 - **本地模拟上游**：SillyTavern (`18001`)、MuMuAINovel 槽位 1/2/3 (`18101`-`18103`)、new-api (`18200`)
 - **预置测试账号**（槽位严格隔离）：
@@ -53,7 +53,7 @@ cd storybridge
 ### 3. 双端客户端与登录地址
 新客户端位于 [`clients/native_tavern`](clients/native_tavern) 与 [`clients/durian_writing`](clients/durian_writing)，**不改动上游原有 UI/UX**，仅在各自设置/我的页面增加 **StoryBridge 云同步** 入口：
 - 登录后通过 `POST /api/providers/gateway-key/reveal` 自动获取当前账号稳定的 `sbk-...` 网关密钥（不轮换，双端共用）与 `/v1/models` 模型列表，一键接入后端 `/v1` OpenAI 兼容聚合网关。
-- `NativeTavern`（私密酒馆，`com.storybridge.tavern`）：在「设置」与「AI 配置」均可进入云同步，支持双向同步 PNG V2 / JSON 角色卡与世界书。
+- `NativeTavern`（`com.storybridge.tavern`）：在「设置」与「AI 配置」均可进入云同步，支持双向同步 PNG V2 / JSON 角色卡与世界书。
 - `durian_writing`（小说工坊 / 榴莲写作，`com.storybridge.novel`）：在「我的 → 云端同步」进入，使用 Keystore AES-GCM 加密保存凭证，支持拉取云端角色/世界书/剧本/文风预设、拉取云端小说章节到书架分组、推送本地素材到云端。仓库内已排除 5 个超大运行时/字体二进制（总提交体积约 12.6 MB），CI 通过 `fetch_upstream_assets.sh` 按固定 commit SHA 自动拉取并经 `verifyRuntime` SHA-256 校验。
 - **不写死任何后端域名**：两端登录页服务器地址默认预填 `https://`，首次登录后自动保存在本地；GitHub Actions [`storybridge-build-apk.yml`](../.github/workflows/storybridge-build-apk.yml) 无需配置任何 Variables 或 Secrets，推送后即可直接构建双端 APK。
 

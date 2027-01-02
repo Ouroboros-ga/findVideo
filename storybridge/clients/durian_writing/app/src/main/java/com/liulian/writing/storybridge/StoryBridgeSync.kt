@@ -167,7 +167,57 @@ internal data class StoryBridgeSyncSummary(
     val presets: Int = 0,
     val novels: Int = 0,
     val chapters: Int = 0,
+    val failed: Int = 0,
+    val errors: List<String> = emptyList(),
 )
+
+internal data class ParsedCharacterCardBody(
+    val description: String,
+    val personality: String? = null,
+    val scenario: String? = null,
+)
+
+internal fun splitCharacterCardBody(body: String): ParsedCharacterCardBody {
+    val normalized = body.replace("\r\n", "\n")
+    val blocks = normalized.split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }
+    val descParts = mutableListOf<String>()
+    var personality: String? = null
+    var scenario: String? = null
+    for (block in blocks) {
+        when {
+            block.startsWith("性格：") -> personality = block.removePrefix("性格：").trim()
+            block.startsWith("背景：") -> scenario = block.removePrefix("背景：").trim()
+            else -> descParts.add(block)
+        }
+    }
+    return ParsedCharacterCardBody(
+        description = descParts.joinToString("\n\n"),
+        personality = personality,
+        scenario = scenario,
+    )
+}
+
+internal data class ParsedSbWorldbookId(
+    val worldbookId: String,
+    val entryId: String?,
+)
+
+internal fun parseSbWorldbookItemId(localId: String): ParsedSbWorldbookId? {
+    if (!localId.startsWith("sb_wb_")) return null
+    val rest = localId.removePrefix("sb_wb_")
+    if (rest.isBlank()) return null
+    val idx = rest.indexOf('_')
+    return if (idx < 0) {
+        ParsedSbWorldbookId(worldbookId = rest, entryId = null)
+    } else {
+        val wbId = rest.substring(0, idx)
+        if (wbId.isBlank()) null
+        else ParsedSbWorldbookId(
+            worldbookId = wbId,
+            entryId = rest.substring(idx + 1).takeIf { it.isNotBlank() },
+        )
+    }
+}
 
 internal fun normalizeStoryBridgeUrl(raw: String): String {
     var trimmed = raw.trim()
@@ -700,25 +750,87 @@ internal class StoryBridgeSyncClient(context: Context) {
             StoryBridgeSyncSummary(novels = novelCount, chapters = chapCount)
         }
 
+    private fun loadStringMap(prefKey: String): MutableMap<String, String> {
+        val raw = prefs.getString(prefKey, null).orEmpty()
+        if (raw.isBlank()) return mutableMapOf()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optString(k)
+                if (k.isNotBlank() && v.isNotBlank()) map[k] = v
+            }
+            map
+        }.getOrDefault(mutableMapOf())
+    }
+
+    private fun saveStringMap(prefKey: String, map: Map<String, String>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(prefKey, obj.toString()).apply()
+    }
+
     suspend fun pushBookMaterials(vm: Notebook): StoryBridgeSyncSummary =
         withContext(Dispatchers.IO) {
-            val localChars = vm.book.cards.filter { it.kind == CardKind.Character && !it.id.startsWith("sb_char_") }
+            val book = vm.book
             var pushedChars = 0
-            for (ch in localChars) {
-                runCatching {
-                    val body =
-                        JSONObject()
-                            .put("name", ch.title)
-                            .put("description", ch.body)
-                            .put("tags", JSONArray().put("durian-writing"))
-                            .toString()
-                    authedCall("POST", "/api/characters", body)
+            var pushedWorld = 0
+            val errors = mutableListOf<String>()
+
+            // 1. Characters: idempotent PUT for both pulled sb_char_* and previously pushed local cards
+            val charIdMap = loadStringMap("char_id_map")
+            val characterCards = book.cards.filter { it.kind == CardKind.Character }
+            for (ch in characterCards) {
+                val isPulled = ch.id.startsWith("sb_char_")
+                val remoteId = if (isPulled) ch.id.removePrefix("sb_char_") else charIdMap[ch.id]
+                val parsed = splitCharacterCardBody(ch.body)
+                val basePayload =
+                    JSONObject()
+                        .put("name", ch.title)
+                        .put("description", parsed.description)
+                        .apply {
+                            parsed.personality?.let { put("personality", it) }
+                            parsed.scenario?.let { put("scenario", it) }
+                        }
+                val createBody = JSONObject(basePayload.toString()).put("tags", JSONArray().put("durian-writing")).toString()
+                val putBody = basePayload.toString()
+
+                fun createChar() {
+                    val created = JSONObject(authedCall("POST", "/api/characters", createBody))
+                    val newId = created.optString("id")
+                    if (!isPulled && newId.isNotBlank()) {
+                        charIdMap[ch.id] = newId
+                    }
                     pushedChars++
                 }
-            }
 
-            val localKnowledge = vm.book.story.knowledge.filterNot { it.id.startsWith("sb_wb_") }
-            var pushedWorld = 0
+                runCatching {
+                    if (!remoteId.isNullOrBlank()) {
+                        try {
+                            authedCall("PUT", "/api/characters/$remoteId", putBody)
+                            pushedChars++
+                        } catch (e: StoryBridgeHttpException) {
+                            if (e.statusCode == 404) {
+                                if (!isPulled) charIdMap.remove(ch.id)
+                                createChar()
+                            } else {
+                                throw e
+                            }
+                        }
+                    } else {
+                        createChar()
+                    }
+                }.onFailure { e ->
+                    errors.add("角色「${ch.title}」: ${e.message ?: "推送失败"}")
+                }
+            }
+            saveStringMap("char_id_map", charIdMap)
+
+            // 2. Local knowledge items: upsert single worldbook per book via book_wb_id_map
+            val localKnowledge = book.story.knowledge.filterNot { it.id.startsWith("sb_wb_") }
+            val bookWbIdMap = loadStringMap("book_wb_id_map")
             if (localKnowledge.isNotEmpty()) {
                 val entries = JSONArray()
                 localKnowledge.forEachIndexed { idx, k ->
@@ -737,17 +849,110 @@ internal class StoryBridgeSyncClient(context: Context) {
                 }
                 val wbBody =
                     JSONObject()
-                        .put("name", "《${vm.book.title}》同步设定")
+                        .put("name", "《${book.title}》同步设定")
                         .put("description", "由小说工坊（榴莲写作）推送的本地设定条目")
                         .put("tags", JSONArray().put("durian-writing"))
                         .put("entries", entries)
                         .toString()
-                authedCall("POST", "/api/worldbooks", wbBody)
-                pushedWorld = localKnowledge.size
+
+                fun createWb() {
+                    val created = JSONObject(authedCall("POST", "/api/worldbooks", wbBody))
+                    val newId = created.optString("id")
+                    if (newId.isNotBlank()) {
+                        bookWbIdMap[book.id] = newId
+                    }
+                    pushedWorld += localKnowledge.size
+                }
+
+                val existingWbId = bookWbIdMap[book.id]
+                runCatching {
+                    if (!existingWbId.isNullOrBlank()) {
+                        try {
+                            authedCall("PUT", "/api/worldbooks/$existingWbId", wbBody)
+                            pushedWorld += localKnowledge.size
+                        } catch (e: StoryBridgeHttpException) {
+                            if (e.statusCode == 404) {
+                                bookWbIdMap.remove(book.id)
+                                createWb()
+                            } else {
+                                throw e
+                            }
+                        }
+                    } else {
+                        createWb()
+                    }
+                }.onFailure { e ->
+                    errors.add("本地设定集: ${e.message ?: "推送失败"}")
+                }
+                saveStringMap("book_wb_id_map", bookWbIdMap)
+            }
+
+            // 3. Cloud-pulled sb_wb_* knowledge: push back only changed entries/descriptions
+            val pulledByWb =
+                book.story.knowledge
+                    .mapNotNull { k -> parseSbWorldbookItemId(k.id)?.let { k to it } }
+                    .groupBy { it.second.worldbookId }
+
+            for ((wbId, items) in pulledByWb) {
+                runCatching {
+                    val remoteWb = JSONObject(authedCall("GET", "/api/worldbooks/$wbId"))
+                    val wbName = remoteWb.optString("name")
+                    val wbDesc = remoteWb.optString("description")
+                    val remoteEntries = remoteWb.optJSONArray("entries") ?: JSONArray()
+                    val entryMap = mutableMapOf<String, JSONObject>()
+                    for (i in 0 until remoteEntries.length()) {
+                        val entry = remoteEntries.optJSONObject(i) ?: continue
+                        val eid = entry.optString("id")
+                        if (eid.isNotBlank()) entryMap[eid] = entry
+                    }
+
+                    for ((k, parsedId) in items) {
+                        if (parsedId.entryId == null) {
+                            if (k.title != wbName || k.content != wbDesc) {
+                                val putWb =
+                                    JSONObject()
+                                        .put("name", k.title)
+                                        .put("description", k.content)
+                                        .toString()
+                                authedCall("PUT", "/api/worldbooks/$wbId", putWb)
+                                pushedWorld++
+                            }
+                        } else {
+                            val remoteEntry = entryMap[parsedId.entryId] ?: continue
+                            val remoteTitle = remoteEntry.optString("comment").ifBlank { wbName }
+                            val remoteContent = remoteEntry.optString("content")
+                            if (k.title != remoteTitle || k.content != remoteContent) {
+                                val putEntry =
+                                    JSONObject()
+                                        .put("uid", remoteEntry.optInt("uid", 0))
+                                        .put("comment", k.title)
+                                        .put("content", k.content)
+                                        .put("keys", remoteEntry.optJSONArray("keys") ?: JSONArray())
+                                        .put("secondary_keys", remoteEntry.optJSONArray("secondary_keys") ?: JSONArray())
+                                        .put("constant", remoteEntry.optBoolean("constant", false))
+                                        .put("selective", remoteEntry.optBoolean("selective", true))
+                                        .put("enabled", remoteEntry.optBoolean("enabled", true))
+                                        .put("position", remoteEntry.optInt("position", 0))
+                                        .put("sort_order", remoteEntry.optInt("sort_order", 100))
+                                        .put("extra", remoteEntry.optJSONObject("extra") ?: JSONObject())
+                                        .toString()
+                                authedCall("PUT", "/api/worldbooks/$wbId/entries/${parsedId.entryId}", putEntry)
+                                pushedWorld++
+                            }
+                        }
+                    }
+                }.onFailure { e ->
+                    errors.add("云端世界书($wbId): ${e.message ?: "推送失败"}")
+                }
             }
 
             markSynced()
-            StoryBridgeSyncSummary(characters = pushedChars, worldEntries = pushedWorld)
+            StoryBridgeSyncSummary(
+                characters = pushedChars,
+                worldEntries = pushedWorld,
+                failed = errors.size,
+                errors = errors,
+            )
         }
 
     private fun markSynced() {

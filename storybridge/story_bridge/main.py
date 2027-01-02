@@ -40,7 +40,7 @@ def create_app(
     app = FastAPI(
         title="StoryBridge",
         version="0.1.0",
-        description="小说工坊 (MuMuAINovel) + 私密酒馆 (SillyTavern) 跨端资产枢纽与模型配置中心",
+        description="小说工坊 (MuMuAINovel) + NativeTavern (SillyTavern) 跨端资产枢纽与模型配置中心",
         docs_url=docs_url,
         redoc_url=redoc_url,
         openapi_url=openapi_url,

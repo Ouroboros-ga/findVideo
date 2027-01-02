@@ -195,6 +195,7 @@ class WorldbookUpdate(BaseModel):
     description: str | None = None
     tags: list[str] | None = None
     extra: dict[str, Any] | None = None
+    entries: list[WorldbookEntryIn] | None = None
 
 
 class WorldbookOut(BaseModel):

@@ -184,6 +184,23 @@ class BookImportEncodingAndDocxTest {
         assertEquals(0, options[1].maxOutput)
     }
 
+    @Test
+    fun splitsCharacterCardBodyAndParsesSbWorldbookIds() {
+        val full = splitCharacterCardBody("古籍修复师。\n\n细节补充。\n\n性格：冷静、敏锐\n\n背景：暴雨夜库房")
+        assertEquals("古籍修复师。\n\n细节补充。", full.description)
+        assertEquals("冷静、敏锐", full.personality)
+        assertEquals("暴雨夜库房", full.scenario)
+
+        val plain = splitCharacterCardBody("只有简介内容")
+        assertEquals("只有简介内容", plain.description)
+        assertEquals(null, plain.personality)
+        assertEquals(null, plain.scenario)
+
+        assertEquals(null, parseSbWorldbookItemId("local_123"))
+        assertEquals(ParsedSbWorldbookId("wb-1", null), parseSbWorldbookItemId("sb_wb_wb-1"))
+        assertEquals(ParsedSbWorldbookId("wb-1", "entry_2"), parseSbWorldbookItemId("sb_wb_wb-1_entry_2"))
+    }
+
     private fun createDocxBytes(documentXml: String): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->

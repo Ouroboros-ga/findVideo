@@ -206,6 +206,39 @@ async def update_worldbook(
                 account["id"],
             ),
         )
+        if body.entries is not None:
+            conn.execute(
+                "DELETE FROM worldbook_entries WHERE worldbook_id = ? AND account_id = ?",
+                (wb_id, account["id"]),
+            )
+            for idx, entry in enumerate(body.entries):
+                conn.execute(
+                    """
+                    INSERT INTO worldbook_entries (
+                        id, worldbook_id, account_id, uid, comment, content, keys_json,
+                        secondary_keys_json, constant, selective, enabled, position, sort_order,
+                        extra_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        wb_id,
+                        account["id"],
+                        entry.uid if entry.uid or idx == 0 else idx,
+                        entry.comment,
+                        entry.content,
+                        json.dumps(entry.keys, ensure_ascii=False),
+                        json.dumps(entry.secondary_keys, ensure_ascii=False),
+                        int(entry.constant),
+                        int(entry.selective),
+                        int(entry.enabled),
+                        entry.position,
+                        entry.sort_order,
+                        json.dumps(entry.extra, ensure_ascii=False),
+                        now,
+                        now,
+                    ),
+                )
         wb = load_worldbook_full(conn, account["id"], wb_id)
 
     await services.sync.push_worldbook(account, wb_id)

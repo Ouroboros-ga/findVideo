@@ -19,7 +19,7 @@ cleanup() {
 trap cleanup EXIT
 
 APP_ID="com.storybridge.tavern"
-APP_NAME="私密酒馆"
+APP_NAME="NativeTavern"
 
 flutter create --platforms=android --org com.storybridge .
 for f in .metadata pubspec.lock; do
