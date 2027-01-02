@@ -191,7 +191,7 @@ fun Books(vm: Notebook, open: (Page) -> Unit, pick: () -> Unit, export: () -> Un
                         options = false
                         newFolder = true
                     }
-                tile(InkIcon.FileInput, "导入作品", "TXT、Markdown、EPUB 或作品 JSON") {
+                tile(InkIcon.FileInput, "导入作品", "TXT、Word (DOCX)、Markdown、EPUB 或作品 JSON") {
                     options = false
                     folder = ""
                     search = false

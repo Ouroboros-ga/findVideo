@@ -172,6 +172,9 @@ jobs:
             echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. APK will use ephemeral debug signing."
           fi
 
+      - name: Run TXT encoding & DOCX import unit tests
+        run: ./gradlew testDebugUnitTest --tests "com.liulian.writing.BookImportEncodingAndDocxTest" --no-daemon
+
       - name: Build DurianWriting Release APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

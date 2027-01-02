@@ -183,7 +183,16 @@ private fun Workspace(vm: Notebook) {
     val export = { sheet = "export" }
     val pick = {
         sheet = ""
-        pickFile.launch(arrayOf("text/*", "application/epub+zip", "application/json", "application/octet-stream"))
+        pickFile.launch(
+            arrayOf(
+                "text/*",
+                "application/epub+zip",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/msword",
+                "application/json",
+                "application/octet-stream",
+            )
+        )
     }
     BackHandler(page != Page.Books, onBack = back)
     // 先铺满背景再给正文留出安全边距并限制行宽

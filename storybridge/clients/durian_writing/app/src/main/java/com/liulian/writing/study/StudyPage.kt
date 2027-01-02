@@ -310,7 +310,13 @@ internal fun StudyPage(vm: Notebook, back: () -> Unit) {
                                 LineButton(
                                     {
                                         local.launch(
-                                            arrayOf("text/*", "application/epub+zip", "application/octet-stream")
+                                            arrayOf(
+                                                "text/*",
+                                                "application/epub+zip",
+                                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                                "application/msword",
+                                                "application/octet-stream",
+                                            )
                                         )
                                     },
                                     Modifier.weight(1f),

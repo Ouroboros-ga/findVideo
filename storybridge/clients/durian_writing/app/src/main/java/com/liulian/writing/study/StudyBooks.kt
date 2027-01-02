@@ -50,24 +50,48 @@ internal fun studyTextBook(title: String, text: String, local: Boolean = true): 
 }
 
 private fun InputStream.studyText(): String =
-    java.io.InputStreamReader(this, Charsets.UTF_8.newDecoder()).buffered().use { reader ->
-        reader.readLimited(LIMIT) { throw StudyError("文本超过 400 万字符，请分卷导入") }
-    }
+    readSmartText(this, LIMIT) { throw StudyError("文本超过 400 万字符，请分卷导入") }
 
 internal suspend fun ContentResolver.studyLocalBook(uri: Uri): Book =
     withContext(Dispatchers.IO) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
         val name = documentName(uri) ?: "本地作品.txt"
-        checkNotNull(openInputStream(uri)).use { stream ->
-            if (name.endsWith(".epub", true)) epub(stream, name)
-            else {
-                val text = stream.studyText()
-                if (
-                    text.take(500).lineSequence().elementAtOrNull(1) == "==============================" &&
-                        text.count { it == '\n' } < 100_000
-                )
-                    importBook(text, "本地作品.txt")
-                else studyTextBook(name.substringBeforeLast('.'), text)
+        val mime = getType(uri).orEmpty()
+        try {
+            if (name.endsWith(".doc", true) || mime.equals("application/msword", true)) {
+                throw StudyError("暂不支持旧版 .doc 二进制格式，请在 Word 或 WPS 中另存为 .docx 后再导入")
             }
+            checkNotNull(openInputStream(uri)).use { stream ->
+                when {
+                    name.endsWith(".epub", true) || mime.equals("application/epub+zip", true) -> epub(stream, name)
+                    name.endsWith(".docx", true) ||
+                        mime.equals("application/vnd.openxmlformats-officedocument.wordprocessingml.document", true) ->
+                        docx(stream, name)
+                    else -> {
+                        val bytes =
+                            readBoundedBytes(stream, maxOf(LIMIT * 4, 24 * 1024 * 1024)) {
+                                throw StudyError("文本超过 400 万字符，请分卷导入")
+                            }
+                        if (isLegacyDocBytes(bytes)) {
+                            throw StudyError("暂不支持旧版 .doc 二进制格式，请在 Word 或 WPS 中另存为 .docx 后再导入")
+                        }
+                        if (isZipBytes(bytes)) {
+                            return@use docx(java.io.ByteArrayInputStream(bytes), name)
+                        }
+                        val text =
+                            decodeTextBytes(bytes, LIMIT) {
+                                throw StudyError("文本超过 400 万字符，请分卷导入")
+                            }
+                        if (
+                            text.take(500).lineSequence().elementAtOrNull(1) == "==============================" &&
+                                text.count { it == '\n' } < 100_000
+                        )
+                            importBook(text, "本地作品.txt")
+                        else studyTextBook(name.substringBeforeLast('.'), text)
+                    }
+                }
+            }
+        } catch (e: ImportFormatException) {
+            throw StudyError(e.message ?: "导入失败")
         }
     }

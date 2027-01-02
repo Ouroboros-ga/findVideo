@@ -891,8 +891,10 @@ class Notebook(private val app: Application) : AndroidViewModel(app) {
             val imported = withContext(Dispatchers.IO) { app.contentResolver.readManuscript(uri) }
             backup = imported.second
             incoming = imported.first
+        } catch (e: ImportFormatException) {
+            notify(e.message ?: "导入失败，请检查文件格式")
         } catch (_: Exception) {
-            notify("导入失败，请检查格式及大小：UTF-8 TXT、Markdown、无加密 EPUB 或本应用作品 JSON")
+            notify("导入失败，请检查格式及大小：TXT（自动识别编码）、Word (.docx)、Markdown、无加密 EPUB 或本应用作品 JSON")
         } finally {
             importing = false
         }
